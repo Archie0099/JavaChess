@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JavaChess</title>
+<meta name="description" content="Play chess in your browser: against an engine written in Java, or online with a friend. With hints, analysis and game review.">
+<meta name="theme-color" content="#211f1c">
+<meta property="og:title" content="JavaChess">
+<meta property="og:description" content="Play against the engine, or open the link to join a friend's game.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=__V__">
+<link rel="modulepreload" href="board.js?v=__V__">
+</head>
+<body class="choosing">
+<header class="site">
+  <h1><img src="icon.svg" width="28" height="28" alt="">JavaChess</h1>
+  <a href="https://github.com/Archie0099/JavaChess">Source</a>
+</header>
+
+<main>
+  <section class="table" aria-label="Chess board">
+    <div class="player" id="top"></div>
+    <div class="boardrow">
+      <div id="evalbar" hidden><div></div><span></span></div>
+      <div id="board" tabindex="0" role="application" aria-label="Chess board. Arrow keys move the cursor, Enter picks up and puts down a piece."></div>
+    </div>
+    <div class="player" id="bottom"></div>
+  </section>
+
+  <aside class="side">
+    <form id="setup" aria-label="New game">
+      <h2>New game</h2>
+      <fieldset id="who"><legend>Opponent</legend></fieldset>
+      <fieldset id="colour"><legend>You play</legend></fieldset>
+      <fieldset id="time"><legend>Time (minutes + seconds per move)</legend></fieldset>
+      <button class="primary" id="start">Start game</button>
+      <div class="pair">
+        <button type="button" id="free">Analysis board</button>
+        <button type="button" id="openfile">Open a game</button>
+      </div>
+      <button type="button" id="back" hidden>Back to the game</button>
+      <p class="note" id="setupnote" role="status"></p>
+    </form>
+
+    <div id="panel" hidden>
+      <div class="info">
+        <p id="opening"></p>
+        <h2 id="headline"></h2>
+        <p id="detail"></p>
+        <div id="invite" hidden>
+          <label for="link">Send this link to your friend</label>
+          <div class="pair"><input id="link" readonly><button type="button" class="primary" id="copylink">Copy link</button></div>
+        </div>
+        <div class="row" id="endrow">
+          <button type="button" class="primary" id="review">Review game</button>
+          <button type="button" id="explore">Explore</button>
+          <button type="button" id="again">Rematch</button>
+        </div>
+        <div class="row" id="offer" hidden>
+          <button type="button" class="primary" id="yes">Accept draw</button>
+          <button type="button" id="no">Decline</button>
+        </div>
+      </div>
+      <ol id="moves" aria-label="Moves"></ol>
+      <canvas id="graph" height="84" hidden role="img" aria-label="Winning chances through the game"></canvas>
+      <div id="lines" hidden aria-label="Engine lines"></div>
+      <div class="row nav">
+        <button type="button" id="first" aria-label="First position" title="First position (Home)"><svg viewBox="0 0 16 16"><path d="M3 2h2.4v12H3zM13 2v12L6 8z"/></svg></button>
+        <button type="button" id="prev" aria-label="One move back" title="One move back (left arrow)"><svg viewBox="0 0 16 16"><path d="M12 2v12L4 8z"/></svg></button>
+        <button type="button" id="next" aria-label="One move forward" title="One move forward (right arrow)"><svg viewBox="0 0 16 16"><path d="M4 2v12l8-6z"/></svg></button>
+        <button type="button" id="last" aria-label="Latest position" title="Latest position (End)"><svg viewBox="0 0 16 16"><path d="M10.6 2H13v12h-2.4zM3 2v12l7-6z"/></svg></button>
+        <button type="button" id="flip" aria-label="Turn the board" title="Turn the board (F)"><svg viewBox="0 0 16 16"><path d="M4 1l3.4 4H5v9H3V5H.6zM12 15l-3.4-4H11V2h2v9h2.4z"/></svg></button>
+        <button type="button" id="menubtn" aria-label="Menu" title="Menu" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2 3h12v2H2zm0 4h12v2H2zm0 4h12v2H2z"/></svg></button>
+      </div>
+      <div class="row" id="actions">
+        <button type="button" id="takeback">Take back</button>
+        <button type="button" id="hint">Hint</button>
+        <button type="button" id="analyse" aria-pressed="false">Analyse</button>
+        <button type="button" id="draw">Offer draw</button>
+        <button type="button" id="resign">Resign</button>
+      </div>
+    </div>
+
+    <div id="menu" role="menu" hidden>
+      <button type="button" role="menuitem" data-do="new">New game</button>
+      <button type="button" role="menuitem" data-do="save">Save game (PGN)</button>
+      <button type="button" role="menuitem" data-do="open">Open or paste a game</button>
+      <button type="button" role="menuitem" data-do="copypgn">Copy game (PGN)</button>
+      <button type="button" role="menuitem" data-do="copyfen">Copy position (FEN)</button>
+      <button type="button" role="menuitem" data-do="sound">Sound</button>
+      <div class="swatches" role="group" aria-label="Board colours"></div>
+    </div>
+  </aside>
+</main>
+
+<dialog id="opendlg" aria-labelledby="opentitle">
+  <form method="dialog">
+    <h2 id="opentitle">Open a game</h2>
+    <label for="pgntext">Paste a game (PGN) or a position (FEN)</label>
+    <textarea id="pgntext" rows="8" spellcheck="false"></textarea>
+    <p class="note" id="openerror" role="alert"></p>
+    <label class="filebtn">Or choose a file <input type="file" id="pgnfile" accept=".pgn,.txt,.fen"></label>
+    <div class="row"><button type="button" id="opencancel">Cancel</button><button type="button" class="primary" id="openok">Open</button></div>
+  </form>
+</dialog>
+
+<footer>The engine is written in Java and runs on your own device. Pieces by Colin M. L. Burnett (CC BY-SA 3.0).</footer>
+<div id="live" class="hidden" aria-live="polite"></div>
+<noscript>JavaChess needs JavaScript.</noscript>
+<script type="module" src="app.js?v=__V__"></script>
+</body>
+</html>

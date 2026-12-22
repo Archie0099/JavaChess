@@ -1,0 +1,353 @@
+// Drives the built page in a real (invisible) browser:
+//   node web/test.mjs play | features | phone | online | trouble     (each part can run on its own)
+// Needs Playwright: set PLAYWRIGHT to a folder whose node_modules has it.
+// The online and trouble parts also need the relay's packages: npm install in web/relay.
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import net from "node:net";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { serve } from "./serve.mjs";
+
+const web = path.dirname(fileURLToPath(import.meta.url));
+const home = process.env.PLAYWRIGHT || path.join(web, "..", "..", "..", "gifgen");
+const engineName = process.env.BROWSER || "chromium";              // or firefox, webkit (Safari's engine)
+const playwright = createRequire(path.join(home, "x.js"))("playwright");
+const part = process.argv[2] || "play", pics = process.argv[3];
+let fails = 0;
+const check = (ok, what) => { console.log(`${ok ? "  ok    " : "  FAIL  "}${what}`); if (!ok) fails++; };
+
+const port = { play: 8101, features: 8102, phone: 8103, online: 8104, trouble: 8105 }[part] + { chromium: 0, firefox: 10, webkit: 20 }[engineName] + (process.env.NO_WASM ? 30 : 0), refused = new Set(), server = await serve(port, (name) => refused.has(name)), base = `http://localhost:${port}/`;
+const browser = await playwright[engineName].launch();
+const problems = [];
+
+async function open(size, url = base, more = {}) {
+  const ctx = await browser.newContext({ viewport: size, ...more });
+  if (engineName === "chromium") await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base.slice(0, -1) });
+  if (process.env.NO_WASM) await ctx.route("**/chess.wasm*", (r) => r.abort());          // pretend to be an old browser
+  const p = await ctx.newPage();
+  p.on("pageerror", (e) => problems.push(e.message));
+  p.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+  await p.goto(url);
+  await p.waitForFunction(() => document.body.dataset.ready === "yes", null, { timeout: 30000 });
+  return p;
+}
+const at = async (p, s) => {
+  const b = await p.locator("#board").boundingBox(), flip = await p.evaluate(() => document.querySelector(".coords i").textContent === "1");
+  let c = "abcdefgh".indexOf(s[0]), r = 8 - +s[1];
+  if (flip) { c = 7 - c; r = 7 - r; }
+  return [b.x + ((c + 0.5) * b.width) / 8, b.y + ((r + 0.5) * b.height) / 8];
+};
+const click = async (p, s) => p.mouse.click(...(await at(p, s)));
+const drag = async (p, a, b) => { await p.mouse.move(...(await at(p, a))); await p.mouse.down(); await p.mouse.move(...(await at(p, b)), { steps: 5 }); await p.mouse.up(); };
+const moves = async (p, ...list) => { for (const m of list) { await click(p, m.slice(0, 2)); await click(p, m.slice(2, 4)); } };
+const san = (p) => p.locator("#moves button").allTextContents();
+const text = (p, id) => p.locator(id).first().textContent();
+const plies = (p, n, ms = 15000) => p.waitForFunction((k) => document.querySelectorAll("#moves button").length === k, n, { timeout: ms }).then(() => true, () => false);
+const shot = async (p, name) => { if (pics) { await p.waitForTimeout(350); await p.screenshot({ path: path.join(pics, `web-${name}.png`) }); } };
+const choose = async (p, who, colour, time) => {
+  for (const [n, v] of [["who", who], ["colour", colour], ["time", time]]) if (v !== undefined) await p.locator(`[name=${n}][value="${v}"]`).check({ force: true });
+  await p.locator("#start").click();
+};
+const menu = async (p, what) => { await p.locator("#menubtn").click(); await p.locator(`[data-do=${what}]`).click(); };
+const wide = { width: 1280, height: 800 };
+
+if (part === "play") {
+  const t0 = Date.now(), p = await open(wide);
+  console.log(`  page ready after ${Date.now() - t0} ms`);
+  await shot(p, "setup");
+  await choose(p, "0", "w", "0");
+  await drag(p, "e2", "e5");
+  check((await san(p)).length === 0, "an illegal drag does nothing");
+  await drag(p, "e2", "e4");
+  check((await san(p))[0] === "e4", "dragging a piece moves it");
+  check(await plies(p, 2), "the engine answers");
+  await click(p, "g1");
+  await shot(p, "play");
+  await click(p, "f3");
+  check((await san(p)).length >= 3, "click and click moves it too");
+  await plies(p, 4);
+  await p.locator("#takeback").click();
+  check((await san(p)).length === 2, "take back returns to your last turn");
+  await drag(p, "d2", "d4");
+  await p.locator("#takeback").click();
+  await p.waitForTimeout(1200);
+  check((await san(p)).length === 2, "take back while the engine thinks cancels its move");
+  await p.locator("#hint").click();
+  check(await p.locator(".arrows .best").waitFor({ timeout: 8000 }).then(() => true, () => false), "hint draws an arrow");
+  await p.reload();
+  await p.waitForFunction(() => document.body.dataset.ready === "yes");
+  check((await san(p)).length === 2, "the game is still there after a reload");
+  await p.locator("#resign").click();
+  check((await text(p, "#headline")) === "You lost", "resigning loses");
+  await p.locator("#again").click();
+  check(await plies(p, 1) && (await text(p, "#bottom .name")) === "You", "rematch swaps colours and the engine opens");
+  await menu(p, "new");
+  await choose(p, "0", "w", "0");
+  await p.keyboard.press("Tab");
+  await p.evaluate(() => document.querySelector("#board").focus({ focusVisible: true }));
+  for (const k of ["Enter", "ArrowUp", "ArrowUp"]) await p.keyboard.press(k);
+  const heard = await text(p, "#live");
+  await p.keyboard.press("Enter");
+  check((await san(p))[0] === "e4" && heard === "e4, can move here", `the board works by keyboard alone ("${heard}")`);
+  // thinking hard must not freeze the page
+  await menu(p, "new");
+  await choose(p, "5", "w", "0");
+  await drag(p, "h2", "h3");
+  await p.waitForTimeout(300);
+  const lag = await p.evaluate(() => new Promise((done) => { let worst = 0, last = performance.now(), n = 0; const f = () => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; if (++n < 60) requestAnimationFrame(f); else done(worst); }; requestAnimationFrame(f); }));
+  check(lag < 250, `page stays smooth while the strongest level thinks (longest pause ${Math.round(lag)} ms)`);
+}
+
+if (part === "features") {
+  const p = await open(wide);
+  await choose(p, "here", undefined, "0");
+  await moves(p, "f2f3", "e7e5", "g2g4", "d8h4");
+  check((await text(p, "#headline")) === "Black won" && (await text(p, "#detail")) === "By checkmate", "checkmate ends the game");
+  await shot(p, "mate");
+  await p.locator("#review").click();
+  await p.waitForFunction(() => /Accuracy/.test(document.querySelector("#headline").textContent), null, { timeout: 40000 });
+  check((await san(p))[2] === "g4??", "review calls 2.g4 a blunder");
+  await p.locator('[data-ply="3"]').click();
+  await shot(p, "review");
+  await p.locator("#explore").click();
+  await moves(p, "b8c6");
+  check((await san(p)).join(" ") === "f3 e5 g4 Nc6", "explore: a new move starts a new branch");
+  check(await p.waitForFunction(() => document.querySelector("#lines p b")?.textContent.length > 1, null, { timeout: 15000 }).then(() => true, () => false), `live analysis: ${await text(p, "#lines p")}`);
+  await p.keyboard.press("ArrowLeft"); await p.keyboard.press("ArrowLeft");
+  check((await p.locator('[data-ply="2"][aria-current]').count()) === 1 && (await san(p)).length === 4, "arrow keys step through the moves");
+
+  const load = async (t) => { await menu(p, "open"); await p.locator("#pgntext").fill(t); await p.locator("#openok").click(); };
+  await load("hello there");
+  check(await p.locator("#opendlg").isVisible() && (await text(p, "#openerror")).length > 10, "nonsense text is refused");
+  await p.locator("#opencancel").click();
+  await load("7k/P7/8/8/8/8/8/K7 w - - 0 1");
+  await drag(p, "a7", "a8");
+  await shot(p, "promotion");
+  await click(p, "e4");
+  check((await san(p)).length === 0, "clicking away cancels a promotion");
+  await drag(p, "a7", "a8");
+  await p.locator('[aria-label="Promote to knight"]').click();
+  check((await san(p))[0] === "a8=N", "promoting to a knight");
+  await load("r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq d6 0 1");
+  await drag(p, "e5", "d6"); await moves(p, "e8c8"); await drag(p, "e1", "g1");
+  check((await san(p)).join(" ") === "exd6 O-O-O O-O", `en passant and castling: ${(await san(p)).join(" ")}`);
+  const pgn = '[White "Morphy"]\n[Black "Duke / Count"]\n[Result "1-0"]\n\n1.e4 e5 2.Nf3 d6 3.d4 Bg4 4.dxe5 Bxf3 5.Qxf3 dxe5 6.Bc4 Nf6 7.Qb3 Qe7 8.Nc3 c6 9.Bg5 b5 10.Nxb5 cxb5 11.Bxb5+ Nbd7 12.O-O-O Rd8 13.Rxd7 Rxd7 14.Rd1 Qe6 15.Bxd7+ Nxd7 16.Qb8+ Nxb8 17.Rd8# 1-0';
+  await load(pgn);
+  check((await san(p)).length === 33 && (await text(p, "#bottom .name")) === "Morphy", "opens a PGN game");
+  await menu(p, "copypgn");
+  await p.waitForTimeout(200);
+  const copied = await p.evaluate(() => navigator.clipboard.readText());
+  check(/17\. Rd8# 1-0/.test(copied) && /Morphy/.test(copied), "and copies it back out");
+  await p.locator('[data-ply="27"]').click();
+  await p.waitForTimeout(3500);
+  check((await text(p, "#opening")).includes("Philidor"), `opening name: ${await text(p, "#opening")}`);
+  await shot(p, "analysis");
+
+  await menu(p, "new");
+  await choose(p, "here", undefined, "1");
+  await moves(p, "e2e4", "e7e5");
+  await p.waitForTimeout(1500);
+  const c = await text(p, "#bottom .clock"), d = await text(p, "#top .clock");
+  check(c === "2:58" && d === "3:00", `clocks run for the side to move (${c}, ${d})`);
+}
+
+if (part === "phone") {
+  const p = await open({ width: 390, height: 844 }, base, { deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await shot(p, "phone-setup");
+  const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  check(await fits(), "setup fits the width");
+  await choose(p, "1", "w", "2");
+  check(await fits(), "game fits the width");
+  const tap = async (s) => p.touchscreen.tap(...(await at(p, s)));
+  await tap("e2"); await tap("e4");
+  check((await san(p))[0] === "e4", "tapping moves a piece");
+  await plies(p, 2);
+  await tap("g1");
+  await shot(p, "phone-play");
+  const small = await p.evaluate(() => [...document.querySelectorAll("button, #board")].filter((b) => b.offsetParent && b.offsetHeight < 30).map((b) => b.id || b.textContent));
+  check(small.length === 0, `buttons are big enough to tap ${small}`);
+  await p.locator("#resign").click();
+  await p.locator("#review").click();
+  await p.waitForFunction(() => /Accuracy/.test(document.querySelector("#headline").textContent), null, { timeout: 40000 });
+  await shot(p, "phone-review");
+  check(await fits(), "review fits the width");
+  await p.setViewportSize({ width: 844, height: 390 });
+  await shot(p, "phone-sideways");
+  check(await fits(), "sideways fits the width");
+  await p.setViewportSize({ width: 360, height: 640 });
+  check(await fits(), "small phone fits the width");
+}
+
+const relayDir = process.env.RELAY_DIR || path.join(web, "relay");
+async function startRelay(p) {
+  const relay = spawn(process.execPath, ["server.js"], { cwd: relayDir, env: { ...process.env, PORT: String(p) }, stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((r) => relay.stdout.once("data", r));
+  return relay;
+}
+
+if (part === "trouble") {
+  let relay = await startRelay(8788);
+  // a wire between page and relay that can be cut
+  const wires = new Set();
+  let cut = false;
+  const proxy = net.createServer((c) => {
+    if (cut) return c.destroy();
+    const s = net.connect(8788, "127.0.0.1"), end = () => { c.destroy(); s.destroy(); };
+    c.pipe(s).pipe(c);
+    for (const x of [c, s]) { x.on("error", end); x.on("close", end); }
+    wires.add(end);
+  }).listen(8789, "127.0.0.1");
+  const break_ = (on) => { cut = on; if (on) { wires.forEach((f) => f()); wires.clear(); } };
+  const direct = `${base}?relay=http://localhost:8788`, wired = `${base}?relay=http://127.0.0.1:8789`;
+  const is = (p, id, t, ms = 8000) => p.waitForFunction(([i, x]) => document.querySelector(i).textContent.includes(x), [id, t], { timeout: ms }).then(() => true, () => false);
+  const host = async (addr, time, more) => { const p = await open(wide, addr, more); await choose(p, "online", "w", time); await p.locator("#invite").waitFor({ timeout: 8000 }).catch(() => {}); return [p, (await p.locator("#link").inputValue()).replace(/^.*#/, "#")]; };
+  try {
+    {
+      const [a, room] = await host(direct, "0");
+      const b = await open(wide, wired + room);
+      await is(a, "#headline", "Your move");
+      await moves(a, "f2f3"); await plies(b, 1); await moves(b, "e7e5"); await plies(a, 2); await moves(a, "g2g4"); await plies(b, 3);
+      break_(true);
+      await is(b, "#detail", "Connection lost");
+      await moves(b, "d8h4");
+      await b.waitForTimeout(300);
+      check(!(await text(b, "#headline")).includes("won") && (await san(a)).length === 3, "a mating move made while offline does not count yet");
+      break_(false);
+      check(await is(b, "#headline", "You won!", 12000) && await is(a, "#headline", "You lost"), "it is delivered when the connection returns, and both sides agree");
+      await b.locator("#again").click();
+      await is(a, "#detail", "wants a rematch");
+      await a.locator("#review").click();
+      await a.locator("#again").click();
+      await a.waitForTimeout(1500);
+      check(/move$/.test(await text(a, "#headline")) && (await san(a)).length === 0, `a rematch interrupts a review cleanly (${await text(a, "#headline")})`);
+      let asked = 0;
+      a.once("dialog", (d) => { asked++; d.dismiss(); });
+      await a.evaluate(() => { const c = new DataTransfer(); c.setData("text", "e4"); document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: c, bubbles: true })); });
+      check(asked === 1 && /move$/.test(await text(a, "#headline")) && a.url().includes("#g="), "pasting text by accident does not end an online game");
+      const tab = await a.context().newPage();
+      await tab.goto(a.url());
+      check(await is(tab, "#headline", "move") && await is(a, "#headline", "Open somewhere else"), "a second tab takes over and the first one says so");
+      relay.kill();
+      relay = await startRelay(8788);
+      check(await is(tab, "#setupnote", "no longer exists", 15000), "after a server restart the page says the game is gone");
+      await tab.locator("#who [value='0']").check({ force: true }); await tab.locator("#start").click();
+      check(await is(tab, "#headline", "move") || await is(tab, "#headline", "Thinking"), "... and a new game can be started");
+    }
+    {
+      const [a, room] = await host(direct, "1");
+      const { WebSocket } = createRequire(path.join(relayDir, "x.js"))("ws");
+      const cheat = new WebSocket(`ws://127.0.0.1:8788/ws/${room.slice(3)}`, { headers: { Origin: "http://localhost:1" } });
+      await new Promise((r) => cheat.once("open", r));
+      await is(a, "#headline", "Your move");
+      await moves(a, "e2e4");
+      await a.waitForTimeout(300);
+      cheat.send(JSON.stringify({ t: "move", n: 1, m: "e7e1" }));
+      check(await is(a, "#headline", "Game stopped") && (await san(a)).length === 1, `an illegal move from a cheat stops the game: ${await text(a, "#detail")}`);
+      cheat.terminate();
+    }
+    {
+      const ctx = { viewport: wide };
+      const p = await (await browser.newContext(ctx)).newPage();
+      await p.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("blocked"); } }));
+      await p.goto(direct);
+      await p.waitForFunction(() => document.body.dataset.ready === "yes");
+      await choose(p, "online", "w", "0");
+      check(await p.locator("#invite").waitFor({ timeout: 6000 }).then(() => true, () => false), "hosting works with storage blocked");
+    }
+    {
+      const p = await (await browser.newContext({ viewport: wide })).newPage();
+      await p.route("**/style.css*", async (r) => { const x = await r.fetch(); r.fulfill({ response: x, body: (await x.text()).replaceAll("round(", "unknown(") }); });
+      await p.goto(base);
+      const h = (await p.locator("#board").boundingBox()).height;
+      check(h > 300, `the board shows in browsers without CSS round() (${Math.round(h)} px)`);
+      await p.evaluate(() => localStorage.setItem("javachess-game", JSON.stringify({ mode: "versus", moves: ["e2e4"], names: null })));
+      await p.reload();
+      check(await p.waitForFunction(() => document.body.dataset.ready === "yes", null, { timeout: 15000 }).then(() => true, () => false), "a damaged saved game does not stop the page from starting");
+      await click(p, "e2"); await click(p, "e4");
+      check((await san(p)).length === 0, "the board waits until a game is started");
+    }
+    {
+      const p = await open(wide);
+      await choose(p, "5", "w", "0");
+      await drag(p, "h2", "h4");
+      await plies(p, 2);
+      await drag(p, "h1", "h3");                                   // out of the opening book: now it has to think
+      await p.waitForTimeout(400);
+      refused.add("engine.js");
+      await p.locator("#takeback").click();                        // cuts the engine off, so it has to start again
+      await drag(p, "h1", "h3");
+      check(await is(p, "#detail", "could not be loaded"), "a missing engine file is reported");
+      refused.clear();
+      check(await plies(p, 4, 25000), "and the engine moves once it can be loaded again");
+    }
+  } finally { relay.kill(); proxy.close(); }
+}
+
+if (part === "online") {
+  const relay = await startRelay(8787);
+  const addr = `${base}?relay=http://localhost:8787`;
+  try {
+    const a = await open(wide, addr);
+    await choose(a, "online", "w", "1");
+    await a.locator("#invite").waitFor({ timeout: 8000 });
+    const link = await a.locator("#link").inputValue();
+    check(/#g=[a-z2-9]{8}$/.test(link), `invite link: ${link.replace(/^.*#/, "#")}`);
+    await shot(a, "online-wait");
+    await drag(a, "e2", "e4");
+    check((await san(a)).length === 0, "no moves before the friend arrives");
+    const b = await open({ width: 390, height: 844 }, link, { isMobile: true, hasTouch: true });
+    await a.waitForFunction(() => document.querySelector("#headline").textContent === "Your move");
+    check((await text(b, "#headline")) === "Your friend's move" && (await text(b, "#bottom .name")) === "You", "the friend joins as Black on a phone");
+    await drag(a, "e2", "e4");
+    check(await plies(b, 1), "a move travels to the friend");
+    await drag(a, "d2", "d4");
+    check((await san(a)).length === 1, "nobody can move twice");
+    await moves(b, "e7e5"); await plies(a, 2);
+    await moves(a, "f1c4"); await plies(b, 3);
+    await shot(a, "online-play"); await shot(b, "online-phone");
+    check((await a.locator("#hint").isHidden()) && (await a.locator("#analyse").isHidden()) && (await a.locator("#takeback").isHidden()), "no engine help and no take back in an online game");
+
+    const w = await open(wide, link);
+    check(await plies(w, 3) && (await text(w, "#headline")) === "Black to move", "a third visitor can only watch");
+    await drag(w, "b8", "c6");
+    check((await san(w)).length === 3, "... and not move");
+
+    await b.reload();
+    await b.waitForFunction(() => document.body.dataset.ready === "yes");
+    check(await plies(b, 3) && (await text(b, "#headline")) === "Your move", "reloading brings the friend back into the game");
+    await b.context().setOffline(true);
+    await b.evaluate(() => 0);
+    await b.context().setOffline(false);
+    await moves(b, "b8c6"); await plies(a, 4);
+    await a.locator("#draw").click();
+    await b.locator("#yes").waitFor({ timeout: 4000 });
+    check(true, "a draw offer arrives");
+    await b.locator("#no").click();
+    await a.waitForFunction(() => !document.querySelector("#draw").disabled);
+    await moves(a, "d1h5"); await plies(b, 5); await moves(b, "g8f6"); await plies(a, 6); await moves(a, "h5f7");
+    await b.waitForFunction(() => document.querySelector("#headline").textContent === "You lost", null, { timeout: 6000 }).catch(() => {});
+    check((await text(a, "#headline")) === "You won!" && (await text(b, "#headline")) === "You lost", "checkmate ends the game on both sides");
+    await a.locator("#again").click();
+    await b.waitForFunction(() => /wants a rematch/.test(document.querySelector("#detail").textContent), null, { timeout: 5000 }).catch(() => {});
+    await b.locator("#again").click();
+    await b.waitForFunction(() => document.querySelector("#headline").textContent === "Your move", null, { timeout: 8000 }).catch(() => {});
+    check((await text(b, "#headline")) === "Your move" && (await san(b)).length === 0, `rematch with colours swapped (${await text(b, "#headline")}, ${(await san(b)).length} moves)`);
+    await moves(b, "e2e4"); await plies(a, 1); await moves(a, "e7e5"); await plies(b, 2);
+    a.on("dialog", (d) => d.accept());
+    await a.locator("#resign").click();
+    await b.waitForFunction(() => document.querySelector("#headline").textContent === "You won!", null, { timeout: 5000 }).catch(() => {});
+    check((await text(b, "#detail")).startsWith("Your friend resigned"), "resigning is seen by the friend");
+    const n = await open(wide, `${addr}#g=zzzzzzzz`);
+    await n.waitForTimeout(800);
+    check((await text(n, "#setupnote")).includes("no longer exists"), "a dead link says so");
+  } finally { relay.kill(); }
+}
+
+const real = problems.filter((t) => !/ERR_INTERNET_DISCONNECTED|WebSocket connection|ERR_FAILED|ERR_CONNECTION|status of 404|could not be loaded/.test(t));
+check(real.length === 0, `no errors in the browser console ${real.slice(0, 3).join(" | ")}`);
+console.log(fails ? `${fails} FAILURES (${part})` : `ALL WEB TESTS PASSED (${part})`);
+await browser.close();
+server.close();
+process.exit(fails ? 1 : 0);
