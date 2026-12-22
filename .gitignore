@@ -1,4 +1,9 @@
+build/
+JavaChess.jar
 *.class
+node_modules/
+web/.tools/
+web/dist/
 *.log
 .DS_Store
 Thumbs.db

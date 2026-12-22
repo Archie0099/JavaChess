@@ -9,7 +9,7 @@ public class Queen extends Piece {
     public List<Move> getLegalMoves(Position from, Board board) {
         List<Move> res = new ArrayList<>();
         // Delegate square-finding to Rook and Bishop helpers, but stamp 'this'
-        // (the actual Queen) as movedPiece so notation and AI logic are correct.
+        // (the actual Queen) as movedPiece so notation and move checks are correct.
         for (Move m : new Rook(color).getLegalMoves(from, board))
             res.add(new Move(from, m.to, this, m.capturedPiece));
         for (Move m : new Bishop(color).getLegalMoves(from, board))

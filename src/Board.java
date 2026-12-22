@@ -7,6 +7,11 @@ public class Board {
         setupStartingPosition();
     }
 
+    private Board(Piece[][] squares) { board = squares; }
+
+    /** A board with no pieces on it. */
+    public static Board empty() { return new Board(new Piece[8][8]); }
+
     private void setupStartingPosition() {
         // black back rank
         board[0][0] = new Rook(PieceColor.BLACK);
@@ -43,8 +48,7 @@ public class Board {
     }
 
     public Board deepCopy() {
-        Board b = new Board();
-        b.board = new Piece[8][8];
+        Board b = empty();
         for (int r = 0; r < 8; r++) {
             for (int c = 0; c < 8; c++) {
                 Piece p = this.board[r][c];

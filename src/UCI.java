@@ -1,231 +1,213 @@
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.*;
+import java.util.Random;
+import java.util.concurrent.*;
 
 /**
- * UCI (Universal Chess Interface) adapter — lets the engine run inside any
- * standard chess GUI (Arena, CuteChess, BanksiaGUI, …) or play automated
- * engine-vs-engine matches.
+ * UCI adapter: lets the engine run inside any chess program (Arena, CuteChess,
+ * BanksiaGUI ...) or play automated matches.
  *
- * Build & use:
- *     javac *.java
- *     java UCI            ← point your chess GUI at a script/bat that runs this
- *
- * Windows: create JavaChess.bat next to the classes containing
- *     @echo off
- *     java -cp "%~dp0" UCI
- * and add that .bat as a UCI engine in Arena.
- *
- * Supported: uci, isready, ucinewgame, position [startpos|fen …] [moves …],
- *            go [movetime|wtime/btime/winc/binc|depth|infinite], stop, quit.
+ * Options: Hash (MB), Threads, OwnBook, MultiPV, Move Overhead (ms).
+ * "eval" and "d" (show the position) are extras for debugging.
  */
 public class UCI {
-
-    private final ImprovedAI engine = new ImprovedAI(3, 5_000);  // full strength
+    private Engine engine = new Engine(64, 1);
     private SearchBoard board = SearchBoard.startpos();
-    private final long[] histHashes = new long[2048];
-    private int histCount = 0;
-    private Thread searchThread = null;
+    private final Random rng = new Random();
+    private boolean ownBook = true;
+    private int multiPv = 1, overhead = 30;
 
-    public static void main(String[] args) throws Exception {
-        new UCI().loop();
-    }
+    /** One search thread for the whole session: starting a new one per move can cost 40 ms. */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> Engine.daemon(r, "search"));
+    private Future<?> searching;
+    private final Object gate = new Object();
+    private boolean endless;
+    private boolean released;                 // "go infinite" may answer only after "stop"
 
-    private void loop() throws Exception {
-        engine.infoConsumer = line -> { System.out.println(line); System.out.flush(); };
+    public static void main(String[] args) throws IOException { new UCI().loop(); }
+
+    private static synchronized void say(String s) { System.out.println(s); System.out.flush(); }
+
+    private void loop() throws IOException {
+        worker.submit(() -> { });                  // start the thread now, not during the first move
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
-        setPosition(new String[]{"position", "startpos"});
-
-        String line;
-        while ((line = in.readLine()) != null) {
+        for (String line; (line = in.readLine()) != null; ) {
             line = line.trim();
             if (line.isEmpty()) continue;
-            String[] tok = line.split("\\s+");
-
             try {
-                switch (tok[0]) {
-                    case "uci":
-                        System.out.println("id name JavaChess 2.0");
-                        System.out.println("id author Archit Jindal");
-                        System.out.println("uciok");
-                        break;
-                    case "isready":
-                        System.out.println("readyok");
-                        break;
-                    case "ucinewgame":
-                        waitForSearch();
-                        setPosition(new String[]{"position", "startpos"});
-                        break;
-                    case "position":
-                        waitForSearch();
-                        setPosition(tok);
-                        break;
-                    case "go":
-                        waitForSearch();
-                        startGo(tok);
-                        break;
-                    case "stop":
-                        engine.stopSearch();
-                        waitForSearch();
-                        break;
-                    case "quit":
-                        engine.stopSearch();
-                        waitForSearch();
-                        return;
-                    default:
-                        // silently ignore unknown commands (per UCI spec)
-                }
+                if (!handle(line.split("\\s+"))) return;
             } catch (Exception e) {
-                // a malformed command must never kill the engine process
-                System.out.println("info string error: " + e);
+                say("info string error: " + e);        // a bad command must never kill the engine
             }
-            System.out.flush();
+        }
+        // input closed. A piped script still gets the answer of a limited search, but
+        // an endless one must stop, or a crashed GUI would leave the engine running
+        if (endless) finish();
+        join();
+    }
+
+    private boolean handle(String[] tok) {
+        switch (tok[0]) {
+            case "uci":
+                say("id name JavaChess 3.0");
+                say("id author Archit Jindal");
+                say("option name Hash type spin default 64 min 1 max 2048");
+                say("option name Threads type spin default 1 min 1 max 64");
+                say("option name OwnBook type check default true");
+                say("option name MultiPV type spin default 1 min 1 max 10");
+                say("option name Move Overhead type spin default 30 min 0 max 5000");
+                say("uciok");
+                break;
+            case "isready":    say("readyok"); break;
+            case "setoption":  finish(); setOption(tok); break;
+            case "ucinewgame": finish(); engine.newGame(); board = SearchBoard.startpos(); break;
+            case "position":   finish(); setPosition(tok); break;
+            case "go":         finish(); go(tok); break;
+            case "stop":       finish(); break;
+            case "quit":       finish(); return false;
+            case "d":          say(board.toFEN()); break;
+            case "eval":       say("eval " + new Eval().evaluate(board) + " (side to move)"); break;
+            default:           break;                  // unknown commands are ignored, per the protocol
+        }
+        return true;
+    }
+
+    private void setOption(String[] tok) {
+        StringBuilder name = new StringBuilder(), value = new StringBuilder();
+        StringBuilder cur = null;
+        for (int i = 1; i < tok.length; i++) {
+            if (tok[i].equals("name") && cur == null) cur = name;
+            else if (tok[i].equals("value")) cur = value;
+            else if (cur != null) cur.append(cur.length() > 0 ? " " : "").append(tok[i]);
+        }
+        String v = value.toString();
+        switch (name.toString().toLowerCase()) {
+            case "hash": {
+                int want = clamp(v, 1, 2048), got = engine.setHash(want);
+                if (got * 2 <= want) say("info string not enough memory for Hash " + want + ", using " + got + " MB (raise java -Xmx)");
+                break;
+            }
+            case "threads":       engine.setThreads(clamp(v, 1, 64)); break;
+            case "ownbook":       ownBook = v.equalsIgnoreCase("true"); break;
+            case "multipv":       multiPv = clamp(v, 1, 10); break;
+            case "move overhead": overhead = clamp(v, 0, 5000); break;
+            default:              break;
         }
     }
 
-    // ---------------------------------------------------------------------
+    private static int clamp(String v, int lo, int hi) { return Math.max(lo, Math.min(hi, Integer.parseInt(v))); }
 
     private void setPosition(String[] tok) {
         int i = 1;
-        if (i < tok.length && tok[i].equals("startpos")) {
-            board = SearchBoard.startpos();
-            i++;
-        } else if (i < tok.length && tok[i].equals("fen")) {
+        SearchBoard b = SearchBoard.startpos();
+        if (i < tok.length && tok[i].equals("startpos")) i++;
+        else if (i < tok.length && tok[i].equals("fen")) {
             StringBuilder fen = new StringBuilder();
-            i++;
-            while (i < tok.length && !tok[i].equals("moves"))
-                fen.append(tok[i++]).append(' ');
-            try {
-                board = SearchBoard.fromFEN(fen.toString().trim());
-            } catch (Exception e) {                       // malformed FEN — don't crash
-                System.out.println("info string bad fen, using startpos");
-                board = SearchBoard.startpos();
-            }
-        } else {
-            board = SearchBoard.startpos();
+            for (i++; i < tok.length && !tok[i].equals("moves"); i++) fen.append(tok[i]).append(' ');
+            try { b = SearchBoard.fromFEN(fen.toString()); }
+            catch (IllegalArgumentException e) { say("info string bad fen (" + e.getMessage() + "), using startpos"); }
         }
-        histCount = 0;
-        histHashes[histCount++] = board.hash;
-
-        if (i < tok.length && tok[i].equals("moves")) {
-            i++;
-            int[] buf = new int[256];
-            for (; i < tok.length; i++) {
-                int m = parseMove(tok[i], buf);
-                if (m == 0) break;                 // illegal — stop replaying
-                board.make(m);
-                if (histCount < histHashes.length) histHashes[histCount++] = board.hash;
+        if (i < tok.length && tok[i].equals("moves"))
+            for (i++; i < tok.length; i++) {
+                int m = b.parseMove(tok[i]);
+                if (m == 0) { say("info string illegal move " + tok[i]); break; }
+                b.make(m);
             }
-        }
+        board = b;
     }
 
-    /** Parse a coordinate move (e2e4, e7e8q, e1g1) against the current board. */
-    private int parseMove(String mv, int[] buf) {
-        if (mv.length() < 4) return 0;
-        int from = SearchBoard.algToSq(mv.substring(0, 2));
-        int to   = SearchBoard.algToSq(mv.substring(2, 4));
-        char promo = mv.length() > 4 ? Character.toLowerCase(mv.charAt(4)) : 0;
-        int n = board.genMoves(buf);
-        for (int i = 0; i < n; i++) {
-            int m = buf[i];
-            if ((m & 63) != from || ((m >>> 6) & 63) != to) continue;
-            int pr = (m >>> 12) & 15;
-            if (promo == 0 && pr != 0) continue;
-            if (promo != 0) {
-                char c;
-                switch (pr) {
-                    case SearchBoard.WQ: case SearchBoard.BQ: c = 'q'; break;
-                    case SearchBoard.WR: case SearchBoard.BR: c = 'r'; break;
-                    case SearchBoard.WB: case SearchBoard.BB: c = 'b'; break;
-                    case SearchBoard.WN: case SearchBoard.BN: c = 'n'; break;
-                    default: c = 0;
-                }
-                if (c != promo) continue;
-            }
-            board.make(m);
-            boolean legal = !board.inCheck(board.side ^ 1);
-            board.unmake();
-            if (legal) return m;
-        }
-        return 0;
+    private static long num(String[] tok, int i, long def) {
+        try { return i < tok.length ? Long.parseLong(tok[i]) : def; } catch (NumberFormatException e) { return def; }
     }
 
-    // ---------------------------------------------------------------------
-
-    /** Parse tok[idx] as a long if present and numeric, else return def (never throws). */
-    private static long longArg(String[] tok, int idx, long def) {
-        if (idx < tok.length && tok[idx].matches("-?\\d+")) {
-            try { return Long.parseLong(tok[idx]); } catch (NumberFormatException ignored) {}
-        }
-        return def;
-    }
-
-    private void startGo(String[] tok) {
-        long movetime = -1, wtime = -1, btime = -1, winc = 0, binc = 0;
-        int depth = 64;
-        boolean infinite = false, depthSet = false;
+    private void go(String[] tok) {
+        long movetime = -1, time = -1, inc = 0, togo = 0;
+        String us = board.side == SearchBoard.WHITE ? "w" : "b";
+        Engine.Limits lim = new Engine.Limits();
+        lim.multiPv = multiPv;
         for (int i = 1; i < tok.length; i++) {
-            switch (tok[i]) {
-                case "movetime": movetime = longArg(tok, ++i, movetime); break;
-                case "wtime":    wtime    = longArg(tok, ++i, wtime);    break;
-                case "btime":    btime    = longArg(tok, ++i, btime);    break;
-                case "winc":     winc     = longArg(tok, ++i, winc);     break;
-                case "binc":     binc     = longArg(tok, ++i, binc);     break;
-                case "depth":    depth    = (int) longArg(tok, ++i, depth); depthSet = true; break;
-                case "infinite": infinite = true; break;
-                default: if (i + 1 < tok.length && tok[i + 1].matches("-?\\d+")) i++;
+            String t = tok[i];
+            if (t.equals("movetime"))            movetime = num(tok, ++i, -1);
+            else if (t.equals(us + "time"))      time = Math.max(0, num(tok, ++i, -1));
+            else if (t.equals(us + "inc"))       inc = Math.max(0, num(tok, ++i, 0));
+            else if (t.equals("movestogo"))      togo = num(tok, ++i, 0);
+            else if (t.equals("depth"))          lim.depth = (int) Math.max(1, Math.min(100, num(tok, ++i, 100)));
+            else if (t.equals("nodes"))          lim.nodes = Math.max(1, num(tok, ++i, 0));
+            else if (t.equals("infinite"))       lim.infinite = true;
+            else if (t.equals("searchmoves")) {
+                int[] only = new int[tok.length];
+                int n = 0;
+                for (int m; i + 1 < tok.length && (m = board.parseMove(tok[i + 1])) != 0; i++) only[n++] = m;
+                if (n > 0) lim.searchMoves = java.util.Arrays.copyOf(only, n);
             }
         }
+        if (lim.infinite) { /* no limits: runs until "stop" */ }
+        else if (movetime >= 0) lim.softMs = lim.hardMs = Math.max(1, movetime - Math.min(overhead, movetime / 4));
+        else if (time >= 0) {
+            // keep a reserve: a busy computer can freeze any program for a tenth of a second
+            long left = Math.max(1, time - Math.min(time / 2, overhead + 100));
+            long moves = togo > 0 ? Math.min(togo, 30) : 26;
+            lim.softMs = Math.max(1, Math.min(left / 2, left / moves + inc * (time > 1500 ? 3 : 2) / 4));
+            lim.hardMs = Math.max(1, Math.min(togo == 1 ? left * 4 / 5 : left * 2 / 5, lim.softMs * 4));
+            if (lim.hardMs == lim.softMs) lim.hardMs++;                    // still a clock game, not a fixed time
+        } else if (lim.nodes == 0 && lim.depth == 100) lim.softMs = lim.hardMs = 5_000;     // bare "go"
 
-        long alloc;
-        long time = (board.side == SearchBoard.WHITE) ? wtime : btime;
-        long inc  = (board.side == SearchBoard.WHITE) ? winc  : binc;
-        if (infinite)            alloc = Long.MAX_VALUE / 4;      // until "stop"
-        else if (movetime > 0)   alloc = Math.max(20, movetime - 20);
-        else if (time > 0) {
-            alloc = time / 30 + inc * 3 / 4;                      // simple allocator
-            // clamp: floor for responsiveness, but never more than half the clock.
-            // (min OUTSIDE max, so under ~100 ms the time/2 cap wins and we don't flag)
-            alloc = Math.min(Math.max(50, alloc), time / 2);
-        }
-        else if (depthSet)       alloc = Long.MAX_VALUE / 4;      // "go depth N": reach the depth, no time cap
-        else                     alloc = 5_000;                   // bare "go" with no limits
-
-        final long allocF = alloc;
-        final int depthF = depth;
-        final SearchBoard pos = board;
-
-        if (!infinite) {                                      // book (not in analysis)
-            String bm = engine.bookMoveUci(pos);
-            if (bm != null) {
-                System.out.println("info string book move");
-                System.out.println("bestmove " + bm);
-                System.out.flush();
-                return;
-            }
+        if (ownBook && !lim.infinite && multiPv == 1 && lim.searchMoves == null) {
+            int m = engine.book.pick(board, rng);
+            if (m != 0) { say("info string book move"); say("bestmove " + board.moveToString(m)); return; }
         }
 
-        engine.prepareForSearch();   // clear stop flag on the controller thread
-        searchThread = new Thread(() -> {
-            String best = "0000";
-            try {
-                best = engine.searchUci(pos, histHashes, histCount, allocF, depthF);
-            } catch (Throwable t) {
-                // never die silently: a UCI "go" must always be answered with a
-                // bestmove, or the controlling GUI hangs forever waiting for one
-                System.out.println("info string search error: " + t);
-            }
-            System.out.println("bestmove " + best);
-            System.out.flush();
-        }, "search");
-        searchThread.setDaemon(true);
-        searchThread.start();
+        final SearchBoard pos = board.copy();
+        engine.prepareForSearch();             // on this thread, so a later stop cannot be lost
+        endless = lim.infinite;
+        released = !lim.infinite;
+        searching = worker.submit(() -> search(pos, lim));
     }
 
-    private void waitForSearch() {
-        if (searchThread != null && searchThread.isAlive()) {
-            engine.stopSearch();
-            try { searchThread.join(2_000); } catch (InterruptedException ignored) {}
+    private void search(SearchBoard pos, Engine.Limits lim) {
+        String answer = "0000";
+        try {
+            Engine.Line[] best = engine.search(pos, lim, lines -> report(pos, lines));
+            if (best.length > 0) answer = pos.moveToString(best[0].pv[0]);
+        } catch (Throwable t) {
+            say("info string search error: " + t);     // a "go" must always be answered
+            int[] buf = new int[256];
+            if (pos.copy().genLegal(buf) > 0) answer = pos.moveToString(buf[0]);
         }
-        searchThread = null;
+        synchronized (gate) {
+            while (!released) try { gate.wait(); } catch (InterruptedException e) { break; }
+        }
+        say("bestmove " + answer);
+    }
+
+    private void report(SearchBoard pos, Engine.Line[] lines) {
+        long ms = engine.elapsedMs(), nodes = engine.nodes();
+        for (int k = 0; k < lines.length; k++) {
+            Engine.Line l = lines[k];
+            if (l == null) continue;
+            StringBuilder sb = new StringBuilder("info depth ").append(l.depth).append(" seldepth ").append(l.selDepth);
+            if (lines.length > 1) sb.append(" multipv ").append(k + 1);
+            sb.append(l.isMate() ? " score mate " + l.mateIn() : " score cp " + l.score);
+            sb.append(" nodes ").append(nodes).append(" nps ").append(nodes * 1000 / Math.max(1, ms))
+              .append(" hashfull ").append(engine.hashFull()).append(" time ").append(ms).append(" pv");
+            for (int m : l.pv) sb.append(' ').append(pos.moveToString(m));
+            say(sb.toString());
+        }
+    }
+
+    private void release() { synchronized (gate) { released = true; gate.notifyAll(); } }
+
+    private void join() {
+        try { if (searching != null) searching.get(); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        catch (ExecutionException e) { say("info string search error: " + e.getCause()); }
+        searching = null;
+    }
+
+    /** Stop any running search and wait until it has printed its answer. */
+    private void finish() {
+        if (searching == null) return;
+        engine.stop();
+        release();
+        join();
     }
 }

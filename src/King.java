@@ -18,12 +18,12 @@ public class King extends Piece {
         }
 
         // Castling: only if king hasn't moved and not in check
-        if (!this.hasMoved()) {
+        if (!this.hasMoved() && from.col == 4 && from.row == (color == PieceColor.WHITE ? 7 : 0)) {
             int r = from.row;
             PieceColor enemy = this.color.opposite();
             // King-side castling: squares f (col=5) and g (col=6) must be empty, rook at h (7) must be unmoved.
             Piece rookK = board.getPiece(new Position(r,7));
-            if (rookK instanceof Rook && !rookK.hasMoved()
+            if (rookK instanceof Rook && rookK.getColor() == color && !rookK.hasMoved()
                     && board.getPiece(new Position(r,5)) == null
                     && board.getPiece(new Position(r,6)) == null) {
                 // King must not be currently in check, and squares king passes through must not be attacked.
@@ -39,7 +39,7 @@ public class King extends Piece {
             // Queen-side castling: squares b (1), c (2), d (3) must be empty between rook (0) and king (4),
             // and rook at a (0) must be unmoved. King passes through d (3) and c (2).
             Piece rookQ = board.getPiece(new Position(r,0));
-            if (rookQ instanceof Rook && !rookQ.hasMoved()
+            if (rookQ instanceof Rook && rookQ.getColor() == color && !rookQ.hasMoved()
                     && board.getPiece(new Position(r,1)) == null
                     && board.getPiece(new Position(r,2)) == null
                     && board.getPiece(new Position(r,3)) == null) {

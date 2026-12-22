@@ -3,12 +3,13 @@ import java.util.*;
 /**
  * Game: rules engine (legality, en passant, castling, draws) + history.
  *
- * Fixes vs previous version:
- *   - redo() no longer crashes: undo() keeps moveHistory intact; only
- *     makeMove() truncates the forward branch.
- *   - SAN move list with disambiguation and +/# markers (getSANHistory()).
- *   - getPositionSnapshots() lets the AI detect repetitions.
- *   - Dead try/catch blocks removed.
+ * Two positions count as "the same" for threefold repetition when the same
+ * moves are possible in both: same pieces, side to move and castling rights,
+ * and the same en-passant capture if one is really available. (Up to v2 the
+ * key also held an en-passant square nobody could use and whether each rook had
+ * ever moved, so genuine threefold draws were missed.)
+ *
+ * A game can start from any FEN, and be written to or read from PGN (see Pgn).
  */
 public class Game {
     private Board board;
@@ -24,6 +25,12 @@ public class Game {
 
     // 50-move rule: half-moves since last pawn move or capture
     private int halfmoveClock = 0;
+
+    // how the game started (differs from the defaults only for a FEN setup)
+    private PieceColor startSide = PieceColor.WHITE;
+    private Position startEnPassant = null;
+    private int startHalfmove = 0, startFullmove = 1;
+    private String startFen = null;                 // null = the normal starting position
 
     // threefold repetition
     private final Map<String, Integer> positionCounts = new HashMap<>();
@@ -42,7 +49,112 @@ public class Game {
         positionCounts.put(makePositionKey(board, currentPlayer, enPassantTarget), 1);
     }
 
+    /**
+     * Start from a FEN position.
+     * @throws IllegalArgumentException if the position is not playable
+     */
+    public Game(String fen) {
+        SearchBoard sb = SearchBoard.fromFEN(fen);      // does all the validation
+        board = Board.empty();
+        for (int s = 0; s < 64; s++) {
+            Piece p = pieceFor(sb.sq[s]);
+            if (p == null) continue;
+            p.setMoved(true);
+            board.setPiece(new Position(s >> 3, s & 7), p);
+        }
+        // "has moved" is how the rules classes store castling rights
+        int[] rookSquare = {63, 56, 7, 0};
+        for (int i = 0; i < 4; i++) {
+            if ((sb.castle & (1 << i)) == 0) continue;
+            at(rookSquare[i]).setMoved(false);
+            at(i < 2 ? 60 : 4).setMoved(false);
+        }
+        startSide = currentPlayer = sb.side == SearchBoard.WHITE ? PieceColor.WHITE : PieceColor.BLACK;
+        startEnPassant = enPassantTarget = sb.ep < 0 ? null : new Position(sb.ep >> 3, sb.ep & 7);
+        startHalfmove = halfmoveClock = sb.halfmove;
+        String[] parts = fen.trim().split("\\s+");
+        if (parts.length > 5 && parts[5].matches("[1-9]\\d{0,3}")) startFullmove = Integer.parseInt(parts[5]);
+        startFen = toFEN();
+        boardHistory.add(board.deepCopy());
+        positionCounts.put(makePositionKey(board, currentPlayer, enPassantTarget), 1);
+    }
+
+    private Piece at(int s) { return board.getPiece(new Position(s >> 3, s & 7)); }
+
+    private static Piece pieceFor(int code) {
+        if (code == SearchBoard.EMPTY) return null;
+        PieceColor c = SearchBoard.isWhite(code) ? PieceColor.WHITE : PieceColor.BLACK;
+        switch ((code - 1) % 6) {
+            case 0: return new Pawn(c);
+            case 1: return new Knight(c);
+            case 2: return new Bishop(c);
+            case 3: return new Rook(c);
+            case 4: return new Queen(c);
+            default: return new King(c);
+        }
+    }
+
     public Board getBoard() { return board; }
+    public PieceColor getStartSide() { return startSide; }
+    /** FEN this game was set up from, or null for the normal starting position. */
+    public String getStartFen() { return startFen; }
+    public int getStartFullmove() { return startFullmove; }
+
+    /** FEN of the current position. */
+    public String toFEN() {
+        StringBuilder sb = new StringBuilder();
+        for (int r = 0; r < 8; r++) {
+            int gap = 0;
+            for (int c = 0; c < 8; c++) {
+                Piece p = board.getPiece(new Position(r, c));
+                if (p == null) { gap++; continue; }
+                if (gap > 0) { sb.append(gap); gap = 0; }
+                char s = Character.toLowerCase(p.getSymbol());
+                sb.append(p.getColor() == PieceColor.WHITE ? Character.toUpperCase(s) : s);
+            }
+            if (gap > 0) sb.append(gap);
+            if (r < 7) sb.append('/');
+        }
+        sb.append(currentPlayer == PieceColor.WHITE ? " w " : " b ");
+        String rights = castlingRights(board);
+        sb.append(rights.isEmpty() ? "-" : rights).append(' ');
+        sb.append(enPassantTarget != null && canCaptureEnPassant(board, currentPlayer, enPassantTarget)
+                ? enPassantTarget.toAlgebraic() : "-");
+        int plies = historyIndex + (startSide == PieceColor.BLACK ? 1 : 0);
+        return sb.append(' ').append(halfmoveClock).append(' ').append(startFullmove + plies / 2).toString();
+    }
+
+    /** Castling rights still held on this board, as in a FEN ("KQkq", "Kq", ""). */
+    private static String castlingRights(Board b) {
+        StringBuilder sb = new StringBuilder();
+        for (PieceColor c : PieceColor.values()) {
+            int row = c == PieceColor.WHITE ? 7 : 0;
+            Piece k = b.getPiece(new Position(row, 4));
+            if (!(k instanceof King) || k.getColor() != c || k.hasMoved()) continue;
+            for (int col = 7; col >= 0; col -= 7) {
+                Piece r = b.getPiece(new Position(row, col));
+                if (!(r instanceof Rook) || r.getColor() != c || r.hasMoved()) continue;
+                char ch = col == 7 ? 'k' : 'q';
+                sb.append(c == PieceColor.WHITE ? Character.toUpperCase(ch) : ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Is there a LEGAL en-passant capture onto ep for this side? */
+    private boolean canCaptureEnPassant(Board b, PieceColor side, Position ep) {
+        int row = ep.row + (side == PieceColor.WHITE ? 1 : -1);
+        for (int col = ep.col - 1; col <= ep.col + 1; col += 2) {
+            if (col < 0 || col > 7) continue;
+            Position from = new Position(row, col);
+            Piece p = b.getPiece(from);
+            if (!(p instanceof Pawn) || p.getColor() != side) continue;
+            Board copy = b.deepCopy();
+            applyMoveToBoard(copy, new Move(from, ep, p, null));
+            if (!copy.isKingInCheck(side)) return true;
+        }
+        return false;
+    }
     public PieceColor getCurrentPlayer() { return currentPlayer; }
 
     /** Moves played up to the current point (respects undo). */
@@ -55,21 +167,17 @@ public class Game {
         return new ArrayList<>(sanHistory.subList(0, historyIndex));
     }
 
+    /** Half-moves played up to the current point, and including any that were undone. */
+    public int ply() { return historyIndex; }
+    public int totalPlies() { return moveHistory.size(); }
+    /** Every move / SAN string, including undone ones that redo() would bring back. */
+    public List<Move> getAllMoves() { return new ArrayList<>(moveHistory); }
+    public List<String> getFullSAN() { return new ArrayList<>(sanHistory); }
+    /** The board after that many half-moves. Look, but do not change it. */
+    public Board boardAt(int ply) { return boardHistory.get(ply); }
+
     public boolean canUndo() { return historyIndex > 0; }
     public boolean canRedo() { return historyIndex < boardHistory.size() - 1; }
-
-    /**
-     * Snapshots of every position from the start up to (and including) the
-     * current one. Index i is the position before move i; side to move
-     * alternates starting with White. Used by the AI for repetition detection.
-     */
-    public List<Board> getPositionSnapshots() {
-        List<Board> out = new ArrayList<>(historyIndex + 1);
-        for (int i = 0; i <= historyIndex && i < boardHistory.size(); i++) {
-            out.add(boardHistory.get(i));
-        }
-        return out;
-    }
 
     /** All legal moves for the given color. */
     public List<Move> getAllLegalMoves(PieceColor forColor) {
@@ -236,6 +344,36 @@ public class Game {
         return sb.toString();
     }
 
+    /**
+     * Find the legal move written in SAN ("Nf3", "exd8=Q+", "O-O", "0-0-0").
+     * Accepts check marks, annotations and extra disambiguation. Null if there
+     * is no such move or the text is ambiguous.
+     */
+    public Move findSAN(String text) {
+        String s = text.replaceAll("[+#!?]+$", "").replace("e.p.", "").trim();
+        boolean shortC = s.matches("[O0o]-[O0o]"), longC = s.matches("[O0o]-[O0o]-[O0o]");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([KQRBN])?([a-h])?([1-8])?[x:-]?([a-h][1-8])(?:=?\\(?([QRBNqrbn])\\)?)?").matcher(s);
+        if (!shortC && !longC && !m.matches()) return null;
+        Move found = null;
+        for (Move mv : getAllLegalMoves(currentPlayer)) {
+            if (shortC || longC) {
+                if (mv.isCastling && mv.to.col == (shortC ? 6 : 2)) return mv;
+                continue;
+            }
+            char kind = m.group(1) == null ? 'P' : m.group(1).charAt(0);
+            if (Character.toUpperCase(mv.movedPiece.getSymbol()) != kind) continue;
+            if (!mv.to.toAlgebraic().equals(m.group(4))) continue;
+            if (m.group(2) != null && mv.from.col != m.group(2).charAt(0) - 'a') continue;
+            if (m.group(3) != null && mv.from.row != 8 - (m.group(3).charAt(0) - '0')) continue;
+            char promo = m.group(5) == null ? 'Q' : Character.toUpperCase(m.group(5).charAt(0));
+            if (mv.isPromotion ? mv.promotion != promo : m.group(5) != null) continue;
+            if (found != null) return null;
+            found = mv;
+        }
+        return found;
+    }
+
     /** File/rank disambiguation when another identical piece can reach the same square. */
     private String disambiguate(Move move, Piece mover) {
         List<Position> rivals = new ArrayList<>();
@@ -342,6 +480,13 @@ public class Game {
         recomputeDerivedStateFromHistory();
     }
 
+    /** Forget the undone moves for good (a move taken back in a real game is gone). */
+    public void dropUndone() {
+        boardHistory.subList(historyIndex + 1, boardHistory.size()).clear();
+        moveHistory.subList(historyIndex, moveHistory.size()).clear();
+        sanHistory.subList(historyIndex, sanHistory.size()).clear();
+    }
+
     /** Redo one ply. */
     public void redo() {
         if (historyIndex >= boardHistory.size() - 1) return;
@@ -354,13 +499,13 @@ public class Game {
     /** Rebuild en-passant target, halfmove clock and repetition map by replaying moves. */
     private void recomputeDerivedStateFromHistory() {
         Board temp = boardHistory.get(0).deepCopy();
-        PieceColor side = PieceColor.WHITE;
+        PieceColor side = startSide;
 
-        enPassantTarget = null;
-        halfmoveClock = 0;
+        enPassantTarget = startEnPassant;
+        halfmoveClock = startHalfmove;
 
         positionCounts.clear();
-        positionCounts.put(makePositionKey(temp, side, null), 1);
+        positionCounts.put(makePositionKey(temp, side, enPassantTarget), 1);
 
         for (int i = 0; i < historyIndex; i++) {
             Move mv = moveHistory.get(i);
@@ -424,7 +569,7 @@ public class Game {
      * judged over the WHOLE board (not each side independently). Auto-draw cases:
      *   - K vs K
      *   - K + a single minor (knight or bishop) vs K
-     *   - K + two knights vs K (cannot be forced — treated as a draw)
+     *   - K + two knights vs K (cannot be forced - treated as a draw)
      *   - only bishops left, all on one colour (any count, either side)
      * Positions like KN vs KN, K+B vs K+N, and opposite-coloured KB vs KB are
      * NOT auto-drawn: a checkmate is still possible, so play continues.
@@ -477,7 +622,7 @@ public class Game {
         return "Game in progress";
     }
 
-    /** "1-0", "0-1", "1/2-1/2" or "*" — for PGN export. */
+    /** "1-0", "0-1", "1/2-1/2" or "*" - for PGN export. */
     public String getPGNResult() {
         if (isInCheckmate()) {
             return currentPlayer == PieceColor.WHITE ? "0-1" : "1-0";
@@ -506,23 +651,14 @@ public class Game {
                     char pieceChar = (p.getColor() == PieceColor.WHITE) ?
                         Character.toUpperCase(symbol) : Character.toLowerCase(symbol);
                     sb.append(pieceChar);
-
-                    // Include moved status for castling rights
-                    if (p instanceof King || p instanceof Rook) {
-                        sb.append(p.hasMoved() ? '1' : '0');
-                    }
                 }
             }
         }
 
         sb.append('|').append(side == PieceColor.WHITE ? 'w' : 'b');
 
-        sb.append('|');
-        if (ep == null) {
-            sb.append('-');
-        } else {
-            sb.append(ep.toAlgebraic());
-        }
+        sb.append('|').append(castlingRights(b)).append('|');
+        if (ep != null && canCaptureEnPassant(b, side, ep)) sb.append(ep.toAlgebraic());
 
         return sb.toString();
     }
