@@ -32,16 +32,20 @@
     <form id="setup" aria-label="New game" novalidate>
       <h2>New game</h2>
       <button type="button" id="back" hidden>Back to the game</button>
-      <fieldset id="who"><legend>Opponent</legend></fieldset>
+      <fieldset id="where"><legend>Opponent</legend></fieldset>
+      <fieldset id="who" class="sub"><legend class="hidden">Offline opponent</legend></fieldset>
+      <fieldset id="level"><legend>Level</legend></fieldset>
       <fieldset id="colour"><legend>You play</legend></fieldset>
       <fieldset id="time"><legend>Time (minutes + seconds per move)</legend></fieldset>
       <div id="custom" hidden>
         <div class="side1" role="group" aria-labelledby="who1"><b id="who1">Both players</b>
-          <label><input id="min1" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label>+ <input id="sec1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
-        <div class="side2" role="group" aria-labelledby="who2" hidden><b id="who2">Opponent</b>
-          <label><input id="min2" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label>+ <input id="sec2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
+          <span class="tline"><label><input id="min1" type="number" inputmode="numeric" min="0" max="180" aria-label="starting minutes"> min</label>
+            <label><input id="sec1" type="number" inputmode="numeric" min="0" max="59" aria-label="starting seconds"> sec</label></span>
+          <span class="tline"><label>+ <input id="inc1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec added per move</label></span></div>
+        <div class="side2" role="group" aria-labelledby="who2" hidden><b id="who2">Computer</b>
+          <span class="tline"><label><input id="min2" type="number" inputmode="numeric" min="0" max="180" aria-label="starting minutes"> min</label>
+            <label><input id="sec2" type="number" inputmode="numeric" min="0" max="59" aria-label="starting seconds"> sec</label></span>
+          <span class="tline"><label>+ <input id="inc2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec added per move</label></span></div>
         <label class="tick"><input id="same" type="checkbox"> Same time for both</label>
       </div>
       <button class="primary" id="start">Start game</button>

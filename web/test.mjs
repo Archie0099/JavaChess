@@ -47,8 +47,17 @@ const san = (p) => p.locator("#moves button").allTextContents();
 const text = (p, id) => p.locator(id).first().textContent();
 const plies = (p, n, ms = 15000) => p.waitForFunction((k) => document.querySelectorAll("#moves button").length === k, n, { timeout: ms }).then(() => true, () => false);
 const shot = async (p, name) => { if (pics) { await p.waitForTimeout(350); await p.screenshot({ path: path.join(pics, `web-${name}.png`) }); } };
+/** who: a level "0" to "5", "here" (two people, one device) or "online" */
+const pick = async (p, who) => {
+  const set = (n, v) => p.locator(`[name=${n}][value="${v}"]`).check({ force: true });
+  await set("where", who === "online" ? "online" : "offline");
+  if (who === "online") return;
+  await set("who", who === "here" ? "board" : "computer");
+  if (who !== "here") await set("level", who);
+};
 const choose = async (p, who, colour, time) => {
-  for (const [n, v] of [["who", who], ["colour", colour], ["time", time]]) if (v !== undefined) await p.locator(`[name=${n}][value="${v}"]`).check({ force: true });
+  await pick(p, who);
+  for (const [n, v] of [["colour", colour], ["time", time]]) if (v !== undefined) await p.locator(`[name=${n}][value="${v}"]`).check({ force: true });
   await p.locator("#start").click();
 };
 const menu = async (p, what) => { await p.locator("#menubtn").click(); await p.locator(`[data-do=${what}]`).click(); };
@@ -153,21 +162,35 @@ if (part === "features") {
   const c = await text(p, "#bottom .clock"), d = await text(p, "#top .clock");
   check(c === "2:58" && d === "3:00", `clocks run for the side to move (${c}, ${d})`);
 
+  {
+    const q = await open(wide), seen = async () => (await q.evaluate(() => ["where", "who", "level", "colour"].filter((id) => !document.getElementById(id).hidden).join(" ")));
+    check((await seen()) === "where who level colour", "offline against the computer asks for a level and a colour");
+    await q.locator('[name=who][value="board"]').check({ force: true });
+    check((await seen()) === "where who", "on the board needs neither");
+    await q.locator('[name=where][value="online"]').check({ force: true });
+    check((await seen()) === "where colour" && (await text(q, "#start")) === "Create a link", "online asks for a colour and creates a link");
+    await q.evaluate(() => localStorage.setItem("javachess-prefs", JSON.stringify({ who: "4", colour: "b", time: "custom", custom: { own: [1.5, 2], other: [5, 0], same: true } })));
+    await q.reload(); await q.waitForFunction(() => document.body.dataset.ready === "yes");
+    const kept = await q.evaluate(() => [...document.querySelectorAll("#setup :checked")].map((e) => e.value).join(" ") + " | " + ["min1", "sec1", "inc1"].map((i) => document.getElementById(i).value).join(" "));
+    check(kept === "offline computer 4 b custom on | 1 30 2", `choices saved by the previous version are kept (${kept})`);
+    await q.context().close();
+  }
+
   const custom = async (q, who, colour, own, them) => {
     await q.locator("#newgame").click();
-    await q.locator(`[name=who][value="${who}"]`).check({ force: true });
+    await pick(q, who);
     if (colour) await q.locator(`[name=colour][value="${colour}"]`).check({ force: true });
     await q.locator('[name=time][value="custom"]').check({ force: true });
-    await q.locator("#min1").fill(own[0]); await q.locator("#sec1").fill(own[1]);
+    for (const [k, id] of ["min1", "sec1", "inc1"].entries()) await q.locator(`#${id}`).fill(own[k]);
     await q.locator("#same").setChecked(!them);
-    if (them) { await q.locator("#min2").fill(them[0]); await q.locator("#sec2").fill(them[1]); }
+    if (them) for (const [k, id] of ["min2", "sec2", "inc2"].entries()) await q.locator(`#${id}`).fill(them[k]);
   };
   const times = async (q) => [await text(q, "#bottom .clock"), await text(q, "#top .clock")].join(" / ");
-  await custom(p, "0", "b", ["7", "3"], ["1.5", "0"]);
+  await custom(p, "0", "b", ["7", "0", "3"], ["1", "30", "0"]);
   await p.locator("#min1").focus();
   await p.locator("#same").setChecked(true); await p.locator("#same").setChecked(false);
   await shot(p, "custom");
-  const covered = await p.evaluate(() => ["min1", "sec1", "min2", "sec2", "same"].filter((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== e; }));
+  const covered = await p.evaluate(() => ["min1", "sec1", "inc1", "min2", "sec2", "inc2", "same"].filter((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== e; }));
   check(covered.length === 0, `all the custom time boxes are in view ${covered}`);
   check((await text(p, "#who1")) === "You" && (await text(p, "#who2")) === "Computer", "custom time names both sides");
   await p.locator("#start").click();
@@ -181,13 +204,13 @@ if (part === "features") {
   check(/^7:0\d/.test(await times(p)), `your own seconds per move are added (${await times(p)})`);
   await p.locator("#resign").click(); await p.locator("#again").click();
   check((await times(p)) === "7:00 / 1:30" && (await text(p, ".coords i")) === "8", "a rematch swaps the colours but not the times");
-  await custom(p, "here", null, ["2", "0"]);
+  await custom(p, "here", null, ["2", "15", "0"]);
   check((await text(p, "#who1")) === "Both players", "one time for both is the default");
   await p.locator("#start").click();
-  check((await times(p)) === "2:00 / 2:00", "and gives both the same");
-  await custom(p, "here", null, ["-4", "x".length > 2 ? "" : "999"], ["", "5"]);
+  check((await times(p)) === "2:15 / 2:15", "and gives both the same, minutes and seconds");
+  await custom(p, "here", null, ["-4", "", "999"], ["999", "75", "5"]);
   await p.locator("#start").click();
-  check((await times(p)) === "0:15.0 / 10:00", `odd entries become something sensible (${await times(p)})`);
+  check((await times(p)) === "0:05.0 / 3:00:00", `odd entries become something sensible (${await times(p)})`);
 }
 
 if (part === "phone") {
@@ -198,7 +221,7 @@ if (part === "phone") {
   await p.setViewportSize({ width: 360, height: 780 });
   await p.locator('[name=time][value="custom"]').check({ force: true });
   await p.locator("#same").uncheck();
-  check(await fits() && (await p.evaluate(() => { const c = document.querySelector("#custom"), y = (i) => document.getElementById(i).getBoundingClientRect().top; return c.scrollWidth <= c.clientWidth && y("min1") === y("sec1"); })), "custom time fits a small phone, each side on one line");
+  check(await fits() && (await p.evaluate(() => { const c = document.querySelector("#custom"), y = (i) => document.getElementById(i).getBoundingClientRect().top; return c.scrollWidth <= c.clientWidth && y("min1") === y("sec1"); })), "custom time fits a small phone");
   await shot(p, "phone-custom");
   await p.setViewportSize({ width: 390, height: 844 });
   await choose(p, "1", "w", "2");
@@ -348,7 +371,7 @@ if (part === "trouble") {
       relay.kill();
       relay = await startRelay(8788);
       check(await is(tab, "#setupnote", "no longer exists", 15000), "after a server restart the page says the game is gone");
-      await tab.locator("#who [value='0']").check({ force: true }); await tab.locator("#start").click();
+      await pick(tab, "0"); await tab.locator("#start").click();
       check(await is(tab, "#headline", "move") || await is(tab, "#headline", "Thinking"), "... and a new game can be started");
     }
     {
@@ -401,7 +424,8 @@ if (part === "trouble") {
       refused.add("engine.js");
       await p.locator("#takeback").click();                        // cuts the engine off, so it has to start again
       await drag(p, "h1", "h3");
-      check(await is(p, "#detail", "could not be loaded"), "a missing engine file is reported");
+      const told = await is(p, "#detail", "could not be loaded");
+      check(told, `a missing engine file is reported ${told ? "" : [await text(p, "#headline"), await text(p, "#detail"), (await san(p)).join(" ")].join(" | ")}`);
       refused.clear();
       check(await plies(p, 4, 25000), "and the engine moves once it can be loaded again");
     }
@@ -455,6 +479,7 @@ if (part === "online") {
     await a.waitForFunction(() => !document.querySelector("#draw").disabled);
     await moves(a, "d1h5"); await plies(b, 5); await moves(b, "g8f6"); await plies(a, 6); await moves(a, "h5f7");
     await b.waitForFunction(() => document.querySelector("#headline").textContent === "You lost", null, { timeout: 6000 }).catch(() => {});
+    await a.waitForFunction(() => document.querySelector("#headline").textContent === "You won!", null, { timeout: 6000 }).catch(() => {});
     check((await text(a, "#headline")) === "You won!" && (await text(b, "#headline")) === "You lost", "checkmate ends the game on both sides");
     await a.locator("#again").click();
     await b.waitForFunction(() => /wants a rematch/.test(document.querySelector("#detail").textContent), null, { timeout: 5000 }).catch(() => {});
@@ -468,13 +493,13 @@ if (part === "online") {
     check((await text(b, "#detail")).startsWith("Your friend resigned"), "resigning is seen by the friend");
     {
       const h = await open(wide, addr);
-      await h.locator('[name=who][value="online"]').check({ force: true }); await h.locator('[name=colour][value="b"]').check({ force: true }); await h.locator('[name=time][value="custom"]').check({ force: true });
-      await h.locator("#min1").fill("3"); await h.locator("#sec1").fill("0"); await h.locator("#same").uncheck(); await h.locator("#min2").fill("12"); await h.locator("#sec2").fill("10");
+      await pick(h, "online"); await h.locator('[name=colour][value="b"]').check({ force: true }); await h.locator('[name=time][value="custom"]').check({ force: true });
+      await h.locator("#min1").fill("3"); await h.locator("#sec1").fill("20"); await h.locator("#inc1").fill("0"); await h.locator("#same").uncheck(); await h.locator("#min2").fill("12"); await h.locator("#sec2").fill("0"); await h.locator("#inc2").fill("10");
       check((await text(h, "#who2")) === "Friend", "custom time is offered for online games");
       await h.locator("#start").click(); await h.locator("#invite").waitFor({ timeout: 8000 });
       const g = await open(wide, await h.locator("#link").inputValue()), both = async (q) => [await text(q, "#bottom .clock"), await text(q, "#top .clock")].join(" / ");
       await g.waitForFunction(() => document.querySelector("#headline").textContent === "Your move");
-      check((await both(h)) === "3:00 / 12:00" && (await both(g)) === "12:00 / 3:00", `both browsers show the different times (${await both(h)})`);
+      check((await both(h)) === "3:20 / 12:00" && (await both(g)) === "12:00 / 3:20", `both browsers show the different times (${await both(h)})`);
     }
     const n = await open(wide, `${addr}#g=zzzzzzzz`);
     await n.waitForTimeout(800);

@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=e0e473083b";
-import { Board, alg, pieceImage, sq } from "./board.js?v=e0e473083b";
-import { RELAY, Room, createRoom } from "./online.js?v=e0e473083b";
+import { asset, loadChess, text } from "./loader.js?v=a248c454e7";
+import { Board, alg, pieceImage, sq } from "./board.js?v=a248c454e7";
+import { RELAY, Room, createRoom } from "./online.js?v=a248c454e7";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];
@@ -14,7 +14,10 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(`javachess-${k}`)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(`javachess-${k}`, JSON.stringify(v)); } catch { /* private window */ } },
 };
-const prefs = Object.assign({ who: "2", colour: "w", time: "0", custom: { own: [10, 5], other: [5, 0], same: true }, theme: 0, sound: true }, store.get("prefs", {}));
+const prefs = Object.assign({ where: "offline", who: "computer", level: "2", colour: "w", time: "0", custom: null, theme: 0, sound: true }, store.get("prefs", {}));
+// choices saved by an earlier version: one list for all opponents, and minutes with a fraction
+if (prefs.who === "online" || prefs.who === "here") Object.assign(prefs, { where: prefs.who === "online" ? "online" : "offline", who: prefs.who === "here" ? "board" : "computer" });
+else if (/^[0-5]$/.test(prefs.who)) Object.assign(prefs, { level: prefs.who, who: "computer" });
 const savePrefs = () => store.set("prefs", prefs);
 
 // ---- state -------------------------------------------------------------------
@@ -767,31 +770,55 @@ function choices(id, list, value, cols) {
 }
 const picked = (id) => document.querySelector(`[name=${id}]:checked`).value;
 
-choices("who", [...LEVELS.map((l, i) => [String(i), l]), ["here", "Friend, same device", RELAY ? "" : "wide"], ...(RELAY ? [["online", "Friend, online"]] : [])], prefs.who, 2);
+if (!RELAY) prefs.where = "offline";
+choices("where", [["offline", "Offline"], ...(RELAY ? [["online", "Online"]] : [])], prefs.where, 2);
+choices("who", [["computer", "Computer"], ["board", "On the board"]], prefs.who, 2);
+choices("level", LEVELS.map((l, i) => [String(i), l]), prefs.level, 3);
+$("where").hidden = !RELAY;
+/** "computer", "board" (two people, one device) or "online" */
+const opponent = () => (picked("where") === "online" ? "online" : picked("who"));
 choices("colour", [["w", "White"], ["r", "Random"], ["b", "Black"]], prefs.colour, 3);
 choices("time", [...TIMES.map(([t], i) => [String(i), t]), ["custom", "Custom"]], prefs.time, 3);
 
-// custom time: minutes and seconds per move, the same or different for the two sides
-const number = (id, lo, hi, or) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or; };
-const readCustom = () => ({ own: [number("min1", 0.25, 180, 10), Math.round(number("sec1", 0, 180, 0))], other: [number("min2", 0.25, 180, 10), Math.round(number("sec2", 0, 180, 0))], same: $("same").checked });
-const showCustom = ({ own, other: them, same }) => { [$("min1").value, $("sec1").value] = own; [$("min2").value, $("sec2").value] = them; $("same").checked = same; };
-try { showCustom(prefs.custom); } catch { showCustom({ own: [10, 5], other: [5, 0], same: true }); }
+// custom time: starting minutes and seconds, plus seconds per move; the same or different for the two sides
+const MIN_START = 5, MAX_START = 3 * 3600;
+const number = (id) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) && v > 0 ? v : 0; };
+
+/** [starting seconds, seconds per move]; anything out of range goes to the nearest possible time */
+const readTime = (i) => [Math.max(MIN_START, Math.min(MAX_START, Math.round(number(`min${i}`) * 60 + number(`sec${i}`)))), Math.min(180, Math.round(number(`inc${i}`)))];
+const readCustom = () => ({ v: 2, own: readTime(1), other: readTime(2), same: $("same").checked });
+function showCustom({ own, other: them, same }) {
+  [own, them].forEach(([start, inc], k) => {
+    const i = k + 1;
+    [$(`min${i}`).value, $(`sec${i}`).value, $(`inc${i}`).value] = [Math.floor(start / 60), start % 60, inc];
+  });
+  $("same").checked = same;
+}
+const usual = { v: 2, own: [600, 5], other: [300, 0], same: true };
+{
+  let c = prefs.custom;
+  try { if (c && c.v !== 2) c = { v: 2, own: [Math.round(c.own[0] * 60), c.own[1]], other: [Math.round(c.other[0] * 60), c.other[1]], same: c.same }; } catch { c = null; }
+  const ok = c && [...c.own, ...c.other].every((n) => Number.isInteger(n) && n >= 0);
+  showCustom(ok ? c : usual);
+}
 
 /** The chosen time in seconds: [yours or White's, the other side's], or null for no clock. */
 function pickedTimes() {
   if (prefs.time !== "custom") { const [, base, inc] = TIMES[+prefs.time] || TIMES[0]; return base ? [[base, inc], [base, inc]] : null; }
-  const c = prefs.custom, sec = ([m, s]) => [Math.round(m * 60), s];
-  return [sec(c.own), sec(c.same ? c.own : c.other)];
+  const c = prefs.custom;
+  return [c.own, c.same ? c.own : c.other];
 }
 
 function setupChange() {
-  const w = picked("who"), split = !$("same").checked;
-  $("colour").hidden = w === "here";
+  const w = opponent(), split = !$("same").checked;
+  $("who").hidden = w === "online";
+  $("level").hidden = w !== "computer";
+  $("colour").hidden = w === "board";
   $("start").textContent = w === "online" ? "Create a link" : "Start game";
   $("custom").hidden = picked("time") !== "custom";
   document.querySelector("#custom .side2").hidden = !split;
-  $("who1").textContent = !split ? "Both players" : w === "here" ? "White" : "You";
-  $("who2").textContent = w === "here" ? "Black" : w === "online" ? "Friend" : "Computer";
+  $("who1").textContent = !split ? "Both players" : w === "board" ? "White" : "You";
+  $("who2").textContent = w === "board" ? "Black" : w === "online" ? "Friend" : "Computer";
 }
 $("setup").addEventListener("change", (e) => {
   setupChange();
@@ -802,14 +829,14 @@ setupChange();
 $("setup").addEventListener("submit", (e) => {
   e.preventDefault();
   if (!rules || !mayLeave()) return;
-  Object.assign(prefs, { who: picked("who"), colour: picked("colour"), time: picked("time"), custom: readCustom() });
+  Object.assign(prefs, { where: picked("where"), who: picked("who"), level: picked("level"), colour: picked("colour"), time: picked("time"), custom: readCustom() });
   showCustom(prefs.custom);                                      // shows what an odd entry was turned into
   savePrefs();
   const [own, them] = pickedTimes() || [[0, 0], [0, 0]], timed = own[0] > 0;
-  if (prefs.who === "online") return hostOnline(prefs.colour, own, them);
-  if (prefs.who === "here") return newGame({ mode: "friends", tc: timed ? { w: own, b: them } : null });
+  if (opponent() === "online") return hostOnline(prefs.colour, own, them);
+  if (opponent() === "board") return newGame({ mode: "friends", tc: timed ? { w: own, b: them } : null });
   const me = prefs.colour === "r" ? (Math.random() < 0.5 ? "w" : "b") : prefs.colour;
-  newGame({ mode: "versus", level: +prefs.who, me, tc: timed ? { [me]: own, [other(me)]: them } : null });
+  newGame({ mode: "versus", level: +prefs.level, me, tc: timed ? { [me]: own, [other(me)]: them } : null });
 });
 
 const flip = () => { board.flip(!board.flipped); show(false); };

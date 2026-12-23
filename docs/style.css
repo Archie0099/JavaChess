@@ -100,14 +100,15 @@ fieldset input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 
 fieldset span { display: grid; place-items: center; min-height: 38px; background: var(--raised); border-radius: 8px; font-weight: 600; font-size: 14px; text-align: center; padding: 4px; }
 fieldset input:checked + span { background: var(--accent); }
 fieldset input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+#setup .sub { margin-top: -8px; }
 fieldset .wide { grid-column: 1 / -1; }
 @media (hover: hover) { fieldset input:not(:checked):hover + span { background: var(--hover); } }
 #start { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 0 0 6px var(--panel); flex: none; }        /* always in view when the form has to scroll */
 #custom, #custom input { scroll-margin-bottom: 66px; }              /* clear of the Start button */
 #custom { display: grid; gap: 8px; margin-top: -4px; padding: 12px; background: var(--bg); border-radius: 10px; }
-#custom div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } #custom div[hidden] { display: none; }
-#custom b { font-size: 14px; flex-basis: 100%; } #custom label { font-size: 13px; color: var(--muted); white-space: nowrap; }
-#custom input[type=number] { width: 58px; min-height: 40px; font-size: 16px; text-align: center; color: var(--ink); background: var(--raised); border: 1px solid var(--hover); border-radius: 8px; margin-right: 3px; appearance: textfield; -moz-appearance: textfield; }
+#custom div { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 6px 0; } #custom .tline { grid-column: 2; display: flex; gap: 10px; } #custom div[hidden] { display: none; }
+#custom b { font-size: 14px; } #custom label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+#custom input[type=number] { width: 52px; min-height: 40px; font-size: 16px; text-align: center; color: var(--ink); background: var(--raised); border: 1px solid var(--hover); border-radius: 8px; margin-right: 3px; appearance: textfield; -moz-appearance: textfield; }
 #custom input::-webkit-inner-spin-button { display: none; }
 #custom .tick { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); cursor: pointer; } #custom .tick input { width: 20px; height: 20px; accent-color: var(--accent); }
 .pair { display: flex; gap: 6px; } .pair > * { flex: 1; min-width: 0; }
