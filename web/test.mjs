@@ -2,6 +2,7 @@
 //   node web/test.mjs play | features | phone | online | trouble     (each part can run on its own)
 // Needs Playwright: set PLAYWRIGHT to a folder whose node_modules has it.
 // The online and trouble parts also need the relay's packages: npm install in web/relay.
+// RELAY=http://localhost:8787 plays the online part through a relay that is already running.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import net from "node:net";
@@ -286,8 +287,8 @@ if (part === "trouble") {
 }
 
 if (part === "online") {
-  const relay = await startRelay(8787);
-  const addr = `${base}?relay=http://localhost:8787`;
+  const relay = process.env.RELAY ? null : await startRelay(8787);
+  const addr = `${base}?relay=${process.env.RELAY || "http://localhost:8787"}`;
   try {
     const a = await open(wide, addr);
     await choose(a, "online", "w", "1");
@@ -342,7 +343,7 @@ if (part === "online") {
     const n = await open(wide, `${addr}#g=zzzzzzzz`);
     await n.waitForTimeout(800);
     check((await text(n, "#setupnote")).includes("no longer exists"), "a dead link says so");
-  } finally { relay.kill(); }
+  } finally { relay?.kill(); }
 }
 
 const real = problems.filter((t) => !/ERR_INTERNET_DISCONNECTED|WebSocket connection|ERR_FAILED|ERR_CONNECTION|status of 404|could not be loaded/.test(t));

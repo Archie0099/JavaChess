@@ -1,4 +1,5 @@
-// Runs the online-play relay as an ordinary Node server (Render, or any computer):
+// Runs the online-play relay as an ordinary Node server, on any computer. The tests
+// use this one; the public relay is cloudflare.js.
 //   npm install && npm start          then point the page at its address
 // Rooms live in memory: if the host restarts, games in progress are lost.
 //

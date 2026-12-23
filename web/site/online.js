@@ -1,6 +1,6 @@
 // The connection to a friend's game, through the relay (web/relay/relay.js).
-// Address of the deployed relay. Empty = online play is not offered.
-const DEPLOYED = "";
+// Address of the deployed relay (web/relay/cloudflare.js). Empty = online play is not offered.
+const DEPLOYED = "https://javachess-relay.arcjindal09.workers.dev";
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 export const RELAY = (local && new URLSearchParams(location.search).get("relay")) || DEPLOYED;
 
@@ -39,6 +39,7 @@ export class Room {
       const m = JSON.parse(data);
       if (m.t === "seat") { this.tries = 0; this.role = m.role; if (m.token) store.set(this.code, m.token); this.on.link(true); this.on.seat(m.role); }
       else if (m.t === "state") this.on.state(m);
+      else if (m.t === "bye") { ws.onclose({ code: m.code }); ws.close(); }
       else if (m.t === "gone") { this.close(); this.on.gone(); }
     };
     ws.onclose = (e) => {

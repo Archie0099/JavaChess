@@ -51,7 +51,7 @@ export class Room {
       }
     }
     // a player who comes back replaces the old connection
-    if (role !== "watch") for (const c of this.host.conns()) if (c.role === role) c.close(4001, "opened elsewhere");
+    if (role !== "watch") for (const c of this.host.conns()) if (c.role === role) this.bye(c, 4001, "opened elsewhere");
     return { role, hello: JSON.stringify({ t: "seat", role, token: mine }) };
   }
 
@@ -70,7 +70,7 @@ export class Room {
         g.no++;
         Object.assign(g, fresh(g.base));
         await this.host.save(g);
-        for (const c of this.host.conns()) if (c.role !== "watch") c.close(4002, "colours swapped");
+        for (const c of this.host.conns()) if (c.role !== "watch") this.bye(c, 4002, "colours swapped");
       }
       await this.host.save(g);
       return this.tell();
@@ -91,6 +91,9 @@ export class Room {
     await this.host.save(g);
     this.tell();
   }
+
+  /** Closing a connection can take seconds, so the page is told in a message as well. */
+  bye(conn, code, why) { conn.send(JSON.stringify({ t: "bye", code })); conn.close(code, why); }
 
   end(result, reason) { Object.assign(this.g, { result, reason, offer: null }); }
 

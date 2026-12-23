@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=739cb42d5a";
-import { Board, alg, pieceImage, sq } from "./board.js?v=739cb42d5a";
-import { RELAY, Room, createRoom } from "./online.js?v=739cb42d5a";
+import { asset, loadChess, text } from "./loader.js?v=6d6cb287c5";
+import { Board, alg, pieceImage, sq } from "./board.js?v=6d6cb287c5";
+import { RELAY, Room, createRoom } from "./online.js?v=6d6cb287c5";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];

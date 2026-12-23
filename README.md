@@ -41,7 +41,7 @@ The rules exist twice: once as plain objects for the desktop window, and once as
 
 The browser version compiles the engine with TeaVM. It runs in a background worker, so the page stays responsive while the engine thinks. Browsers without the needed WebAssembly support get a plain JavaScript build, which plays weaker.
 
-Online games go through a small Node server that passes moves between the two players and keeps the clocks. Both browsers check every move themselves.
+Online games go through a small server on Cloudflare Workers that passes moves between the two players and keeps the clocks. Both browsers check every move themselves. The same server also runs as a plain Node program, which the tests use.
 
 ## Layout
 

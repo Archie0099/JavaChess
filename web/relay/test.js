@@ -1,13 +1,16 @@
 // Attacks a running copy of the relay the way a bored stranger would:   npm test
+// By default it starts server.js. For the Cloudflare version, start "npx wrangler dev"
+// first and give its port:   npm test -- 8787
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { WebSocket } from "ws";
 
-const PORT = 8799, URL_ = `http://127.0.0.1:${PORT}`, Origin = "http://localhost:1";
-const server = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "inherit"] });
-await new Promise((r) => server.stdout.once("data", r));
+const other = Number(process.argv[2]) || 0;                       // an already running relay
+const PORT = other || 8799, URL_ = `http://127.0.0.1:${PORT}`, Origin = "http://localhost:1";
+const server = other ? null : spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "inherit"] });
+if (server) await new Promise((r) => server.stdout.once("data", r));
 let fails = 0, dead = false;
-server.on("exit", () => { dead = true; });
+server?.on("exit", () => { dead = true; });
 const check = (ok, what) => { console.log(`${ok ? "  ok    " : "  FAIL  "}${what}`); if (!ok) fails++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = async () => !dead && (await fetch(`${URL_}/health`).then((r) => r.ok, () => false));
@@ -17,7 +20,7 @@ const raw = (text) => new Promise((done) => { const s = net.connect(PORT, "127.0
 function player(code, token = "") {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/${code}?token=${token}`, { headers: { Origin } });
   const p = { ws, state: null, closed: 0, send: (m) => { if (ws.readyState === 1) ws.send(typeof m === "string" ? m : JSON.stringify(m)); } };
-  ws.on("message", (d) => { const m = d.toString(); if (m === "pong") return; const j = JSON.parse(m); if (j.t === "seat") { p.role = j.role; p.token = j.token || token; } else if (j.t === "state") p.state = j; else p.gone = true; });
+  ws.on("message", (d) => { const m = d.toString(); if (m === "pong") return; const j = JSON.parse(m); if (j.t === "seat") { p.role = j.role; p.token = j.token || token; } else if (j.t === "state") p.state = j; else if (j.t === "gone") p.gone = true; });
   ws.on("close", (c) => { p.closed = c || 1; });
   ws.on("error", () => {});
   p.until = async (f) => { for (let i = 0; i < 100; i++) { if (f(p)) return true; await wait(20); } return false; };
@@ -84,14 +87,14 @@ try {
   check(!b.state.result, "nobody can claim time that has not run out");
 
   for (let i = 0; i < 200; i++) w.send({ t: "move" });
-  check(await w.until((p) => p.closed) && (await alive()), "a flood of messages gets disconnected");
+  check(await b.until((p) => !p.state.online.w) && (await alive()), "a flood of messages gets the sender thrown out");
   let last = 0;
   for (let i = 0; i < 45; i++) last = (await post("{}", "9.9.9.9")).status;
-  check(last === 429 && (await post("{}", "8.8.8.8")).status === 200, "one visitor cannot use up all the games");
-  for (let k = 0; k < 82; k++) await Promise.all(Array.from({ length: 40 }, () => post("{}", `10.0.0.${k}`)));
-  check((await post("{}", "7.7.7.7")).status === 200 && (await alive()), "when full, the oldest unanswered invitation makes room");
+  check(last === 429 && (other || (await post("{}", "8.8.8.8")).status === 200), "one visitor cannot use up all the games");
+  if (!other) for (let k = 0; k < 82; k++) await Promise.all(Array.from({ length: 40 }, () => post("{}", `10.0.0.${k}`)));
+  if (!other) check((await post("{}", "7.7.7.7")).status === 200 && (await alive()), "when full, the oldest unanswered invitation makes room");
   check(b.ws.readyState === 1 && !b.closed, "and games in progress are kept");
 } catch (e) { check(false, `test stopped: ${e.stack}`); }
 console.log(fails ? `${fails} FAILURES (relay)` : "ALL RELAY TESTS PASSED");
-server.kill();
+server?.kill();
 process.exit(fails ? 1 : 0);

@@ -2,6 +2,7 @@ build/
 JavaChess.jar
 *.class
 node_modules/
+.wrangler/
 web/.tools/
 web/dist/
 *.log
