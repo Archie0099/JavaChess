@@ -738,7 +738,10 @@ function setupChange() {
   $("who1").textContent = !split ? "Both players" : w === "here" ? "White" : "You";
   $("who2").textContent = w === "here" ? "Black" : w === "online" ? "Friend" : "Computer";
 }
-$("setup").addEventListener("change", setupChange);
+$("setup").addEventListener("change", (e) => {
+  setupChange();
+  if (e.target.value === "custom" || e.target.id === "same") $("custom").scrollIntoView({ block: "nearest" });
+});
 setupChange();
 
 $("setup").addEventListener("submit", (e) => {

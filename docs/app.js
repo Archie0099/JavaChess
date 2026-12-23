@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=2db2f6792a";
-import { Board, alg, pieceImage, sq } from "./board.js?v=2db2f6792a";
-import { RELAY, Room, createRoom } from "./online.js?v=2db2f6792a";
+import { asset, loadChess, text } from "./loader.js?v=c57d502cc7";
+import { Board, alg, pieceImage, sq } from "./board.js?v=c57d502cc7";
+import { RELAY, Room, createRoom } from "./online.js?v=c57d502cc7";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];
@@ -738,7 +738,10 @@ function setupChange() {
   $("who1").textContent = !split ? "Both players" : w === "here" ? "White" : "You";
   $("who2").textContent = w === "here" ? "Black" : w === "online" ? "Friend" : "Computer";
 }
-$("setup").addEventListener("change", setupChange);
+$("setup").addEventListener("change", (e) => {
+  setupChange();
+  if (e.target.value === "custom" || e.target.id === "same") $("custom").scrollIntoView({ block: "nearest" });
+});
 setupChange();
 
 $("setup").addEventListener("submit", (e) => {

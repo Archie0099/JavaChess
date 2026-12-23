@@ -9,8 +9,8 @@
 <meta property="og:title" content="JavaChess">
 <meta property="og:description" content="Play against the engine, or open the link to join a friend's game.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=2db2f6792a">
-<link rel="modulepreload" href="board.js?v=2db2f6792a">
+<link rel="stylesheet" href="style.css?v=c57d502cc7">
+<link rel="modulepreload" href="board.js?v=c57d502cc7">
 </head>
 <body class="choosing">
 <header class="site">
@@ -38,10 +38,10 @@
       <div id="custom" hidden>
         <div class="side1" role="group" aria-labelledby="who1"><b id="who1">Both players</b>
           <label><input id="min1" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label><input id="sec1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds per move"> sec</label></div>
+          <label>+ <input id="sec1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
         <div class="side2" role="group" aria-labelledby="who2" hidden><b id="who2">Opponent</b>
           <label><input id="min2" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label><input id="sec2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds per move"> sec</label></div>
+          <label>+ <input id="sec2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
         <label class="tick"><input id="same" type="checkbox"> Same time for both</label>
       </div>
       <button class="primary" id="start">Start game</button>
@@ -117,6 +117,6 @@
 <footer>The engine is written in Java and runs on your own device. Pieces by Colin M. L. Burnett (CC BY-SA 3.0).</footer>
 <div id="live" class="hidden" aria-live="polite"></div>
 <noscript>JavaChess needs JavaScript.</noscript>
-<script type="module" src="app.js?v=2db2f6792a" onerror="document.getElementById('setupnote').textContent = 'The page did not load completely. Check your connection and reload.'"></script>
+<script type="module" src="app.js?v=c57d502cc7" onerror="document.getElementById('setupnote').textContent = 'The page did not load completely. Check your connection and reload.'"></script>
 </body>
 </html>

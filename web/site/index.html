@@ -38,10 +38,10 @@
       <div id="custom" hidden>
         <div class="side1" role="group" aria-labelledby="who1"><b id="who1">Both players</b>
           <label><input id="min1" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label><input id="sec1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds per move"> sec</label></div>
+          <label>+ <input id="sec1" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
         <div class="side2" role="group" aria-labelledby="who2" hidden><b id="who2">Opponent</b>
           <label><input id="min2" type="number" inputmode="decimal" min="0.25" max="180" step="any"> min</label>
-          <label><input id="sec2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds per move"> sec</label></div>
+          <label>+ <input id="sec2" type="number" inputmode="numeric" min="0" max="180" aria-label="seconds added after every move"> sec per move</label></div>
         <label class="tick"><input id="same" type="checkbox"> Same time for both</label>
       </div>
       <button class="primary" id="start">Start game</button>

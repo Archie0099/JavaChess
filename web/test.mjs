@@ -164,7 +164,11 @@ if (part === "features") {
   };
   const times = async (q) => [await text(q, "#bottom .clock"), await text(q, "#top .clock")].join(" / ");
   await custom(p, "0", "b", ["7", "3"], ["1.5", "0"]);
+  await p.locator("#min1").focus();
+  await p.locator("#same").setChecked(true); await p.locator("#same").setChecked(false);
   await shot(p, "custom");
+  const covered = await p.evaluate(() => ["min1", "sec1", "min2", "sec2", "same"].filter((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== e; }));
+  check(covered.length === 0, `all the custom time boxes are in view ${covered}`);
   check((await text(p, "#who1")) === "You" && (await text(p, "#who2")) === "Computer", "custom time names both sides");
   await p.locator("#start").click();
   check((await times(p)) === "7:00 / 1:30", `you and the computer get different times (${await times(p)})`);
@@ -194,7 +198,7 @@ if (part === "phone") {
   await p.setViewportSize({ width: 360, height: 780 });
   await p.locator('[name=time][value="custom"]').check({ force: true });
   await p.locator("#same").uncheck();
-  check(await fits() && (await p.evaluate(() => { const c = document.querySelector("#custom"); return c.scrollWidth <= c.clientWidth; })), "custom time fits a small phone");
+  check(await fits() && (await p.evaluate(() => { const c = document.querySelector("#custom"), y = (i) => document.getElementById(i).getBoundingClientRect().top; return c.scrollWidth <= c.clientWidth && y("min1") === y("sec1"); })), "custom time fits a small phone, each side on one line");
   await shot(p, "phone-custom");
   await p.setViewportSize({ width: 390, height: 844 });
   await choose(p, "1", "w", "2");
