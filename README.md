@@ -11,7 +11,7 @@ Play in your browser: https://archie0099.github.io/JavaChess/
 - **Opponents:** six engine levels from Beginner to Maximum, two players on one device, or an online game through an invite link.
 - **Game review:** grades every move by how much it lowered your winning chances, marks inaccuracies, mistakes and blunders, and shows the better move.
 - **Analysis:** an evaluation bar, the three best lines, and a free board where you can try your own ideas.
-- **During a game:** clocks with increment, custom times that can differ for the two sides, hints, take back, the name of the opening, and draw offers and rematches online.
+- **During a game:** clocks with increment, custom times that can differ for the two sides, premoves, hints, take back, the name of the opening, and draw offers and rematches online.
 - **Files:** save and open games as PGN, copy and paste positions as FEN.
 - **Full rules:** castling, en passant, promotion, the 50-move rule, threefold repetition, and insufficient material.
 - **UCI:** the engine also runs inside Arena, CuteChess, and other chess programs.
@@ -62,7 +62,7 @@ java GuiTest              # the desktop window, with simulated clicks
 java EngineMatch          # plays two UCI engines against each other
 ```
 
-The browser version is built with `node web/build.mjs` and tested in a real browser with `node web/test.mjs play`, and likewise `features`, `phone`, `online`, and `trouble` (lost connections, cheating clients, old browsers). These need Playwright. The server for online games has its own test: `npm test` in `web/relay`.
+The browser version is built with `node web/build.mjs` and tested in a real browser with `node web/test.mjs play`, and likewise `features`, `phone`, `online`, `premove`, and `trouble` (lost connections, cheating clients, old browsers). These need Playwright. The server for online games has its own test: `npm test` in `web/relay`.
 
 ## Credits
 

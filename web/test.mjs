@@ -1,7 +1,7 @@
 // Drives the built page in a real (invisible) browser:
-//   node web/test.mjs play | features | phone | online | trouble     (each part can run on its own)
+//   node web/test.mjs play | features | phone | online | trouble | premove     (each part can run on its own)
 // Needs Playwright: set PLAYWRIGHT to a folder whose node_modules has it.
-// The online and trouble parts also need the relay's packages: npm install in web/relay.
+// The online, trouble and premove parts also need the relay's packages: npm install in web/relay.
 // RELAY=http://localhost:8787 plays the online part through a relay that is already running.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -19,7 +19,7 @@ const part = process.argv[2] || "play", pics = process.argv[3];
 let fails = 0;
 const check = (ok, what) => { console.log(`${ok ? "  ok    " : "  FAIL  "}${what}`); if (!ok) fails++; };
 
-const port = { play: 8101, features: 8102, phone: 8103, online: 8104, trouble: 8105 }[part] + { chromium: 0, firefox: 10, webkit: 20 }[engineName] + (process.env.NO_WASM ? 30 : 0), refused = new Set(), server = await serve(port, (name) => refused.has(name)), base = `http://localhost:${port}/`;
+const port = { play: 8101, features: 8102, phone: 8103, online: 8104, trouble: 8105, premove: 8106 }[part] + { chromium: 0, firefox: 10, webkit: 20 }[engineName] + (process.env.NO_WASM ? 30 : 0), refused = new Set(), server = await serve(port, (name) => refused.has(name)), base = `http://localhost:${port}/`;
 const browser = await playwright[engineName].launch();
 const problems = [];
 
@@ -248,6 +248,61 @@ async function startRelay(p) {
   return relay;
 }
 
+if (part === "premove") {
+  const marked = (p) => p.locator(".marks .pre").count();
+  {
+    const p = await open({ width: 390, height: 844 }, base, { isMobile: true, hasTouch: true });
+    await choose(p, "5", "w", "0");
+    const tap = async (s) => p.touchscreen.tap(...(await at(p, s)));
+    await tap("h2"); await tap("h4"); await plies(p, 2);
+    await p.evaluate(() => { document.activeElement.blur(); document.querySelector("#board").focus(); });       // what switching apps does
+    check((await p.locator(".cursor").count()) === 0, "no blue keyboard square when playing by touch");
+    await tap("a2"); await tap("a3"); await plies(p, 3);            // out of the book: the engine thinks for seconds now
+    await tap("a1"); await tap("a2");
+    check((await marked(p)) === 2 && (await san(p)).length === 3, "a premove is marked, not played");
+    check(/premove/i.test(await text(p, "#detail")), `the page says so: ${await text(p, "#detail")}`);
+    await shot(p, "phone-premove");
+    check(await plies(p, 5, 12000) && (await san(p))[4] === "Ra2" && (await marked(p)) === 0, `it is played as soon as the computer has moved (${(await san(p)).join(" ")})`);
+    await tap("g2"); await tap("g3");
+    const before = await marked(p);
+    await tap("e6");
+    check(before === 2 && (await marked(p)) === 0, "tapping elsewhere cancels a premove");
+    await tap("b2"); await tap("c3");                              // only possible if something lands on c3
+    await plies(p, 6, 12000); await p.waitForTimeout(400);
+    check((await san(p)).length === 6 && (await marked(p)) === 0 && (await text(p, "#headline")) === "Your move", "a premove that turns out impossible is dropped");
+    await p.close();
+  }
+  const relay = await startRelay(8790), addr = `${base}?relay=http://localhost:8790`;
+  try {
+    const a = await open(wide, addr);
+    await choose(a, "online", "w", "1");
+    await a.locator("#invite").waitFor({ timeout: 8000 });
+    const b = await open(wide, await a.locator("#link").inputValue());
+    await a.waitForFunction(() => document.querySelector("#headline").textContent === "Your move");
+    await b.waitForFunction(() => document.querySelector("#headline").textContent === "Your friend's move");
+    await drag(b, "d7", "d5");
+    check((await marked(b)) === 2 && (await san(a)).length === 0, "online: Black premoves before White has moved");
+    await drag(a, "e2", "e4");
+    check(await plies(a, 2) && (await san(a))[1] === "d5" && await plies(b, 2), "online: it answers at once");
+    await drag(b, "d8", "d5");                                     // take back on d5, still my own pawn there
+    await moves(a, "e4d5");
+    check(await plies(a, 4) && (await san(a))[3] === "Qxd5", "online: a recapture can be premoved");
+    await b.mouse.move(...(await at(b, "g8"))); await b.mouse.down(); await b.mouse.move(...(await at(b, "f6")), { steps: 4 });
+    await moves(a, "b1c3"); await plies(b, 5);
+    await b.mouse.up();
+    check(await plies(a, 6) && (await san(a))[5] === "Nf6", "online: a piece already in the hand when the friend moves can still be dropped");
+    await drag(b, "d5", "d8");
+    await moves(a, "c3d5"); await plies(b, 7); await b.waitForTimeout(400);
+    check((await san(b)).length === 7 && (await marked(b)) === 0, "online: a premove by a piece that was taken is dropped");
+    await drag(b, "a7", "a6"); await plies(a, 8);
+    await drag(b, "h7", "h6");
+    a.on("dialog", (d) => d.accept());
+    await a.locator("#resign").click();
+    await b.waitForFunction(() => document.querySelector("#headline").textContent === "You won!", null, { timeout: 6000 }).catch(() => {});
+    check((await marked(b)) === 0 && (await san(b)).length === 8, "a premove disappears when the game ends");
+  } finally { relay.kill(); }
+}
+
 if (part === "trouble") {
   let relay = await startRelay(8788);
   // a wire between page and relay that can be cut
@@ -372,7 +427,10 @@ if (part === "online") {
     await drag(a, "e2", "e4");
     check(await plies(b, 1), "a move travels to the friend");
     await drag(a, "d2", "d4");
-    check((await san(a)).length === 1, "nobody can move twice");
+    await a.waitForTimeout(300);
+    check((await san(a)).length === 1 && (await san(b)).length === 1 && (await a.locator(".marks .pre").count()) === 2, "nobody can move twice: the second one only waits as a premove");
+    await click(a, "e6");                                          // cancel it
+    check((await a.locator(".marks .pre").count()) === 0, "and can be cancelled");
     await moves(b, "e7e5"); await plies(a, 2);
     await moves(a, "f1c4"); await plies(b, 3);
     await shot(a, "online-play"); await shot(b, "online-phone");

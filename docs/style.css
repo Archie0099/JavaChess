@@ -55,6 +55,7 @@ main { display: grid; grid-template-columns: auto var(--side); gap: 16px; justif
 .marks div { position: absolute; width: 12.5%; height: 12.5%; }
 .last { background: #ffd50060; }
 .sel { background: #1e823c82; }
+.pre { background: #a8456e96; }
 .check { background: radial-gradient(#f00e 0, #e1000aaa 42%, #a0000000 72%); }
 .dot::after { content: ""; position: absolute; inset: 35%; border-radius: 50%; background: #143c1966; }
 .take::after { content: ""; position: absolute; inset: 4%; border-radius: 50%; border: calc(var(--size) / 95) solid #143c1966; }

@@ -1,6 +1,6 @@
 // The board: shows a position and turns mouse, touch and keyboard into moves.
 // It knows no rules; it asks its host. Squares are numbered a8 = 0 ... h1 = 63.
-import { PIECES } from "./pieces.js?v=c57d502cc7";
+import { PIECES } from "./pieces.js?v=e0e473083b";
 
 const NAMES = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
 export const alg = (s) => "abcdefgh"[s & 7] + (8 - (s >> 3));
@@ -37,18 +37,24 @@ export class Board {
     el.addEventListener("contextmenu", (e) => e.preventDefault());
     el.addEventListener("keydown", (e) => this.key(e));
     el.addEventListener("focus", () => this.marks());
-    el.addEventListener("blur", () => { this.pointer = false; this.marks(); });
+    el.addEventListener("blur", () => this.marks());
+    this.pointer = true;                                         // last used mouse or touch, not the keyboard
+    document.addEventListener("pointerdown", () => { this.pointer = true; }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Tab") this.pointer = false; }, true);
     this.coords();
   }
 
   // ---- what to show ----
 
-  show(board, { last = null, check = -1, animate = false } = {}) {
+  /** keep: hold on to a picked-up piece when the other side moves meanwhile */
+  show(board, { last = null, check = -1, animate = false, keep = false } = {}) {
     const was = this.board;
     this.board = board;
     this.last = last;
     this.check = check;
-    this.clear();
+    const s0 = this.selected;
+    if (keep && s0 >= 0 && board[s0] === was[s0] && this.promoEl.hidden && this.host.canPick(s0)) this.targets = this.host.targets(s0);
+    else this.clear();
     this.userArrows = [];
     const men = new Map(), gone = [];
     for (const [s, m] of this.men) if (board[s] === was[s]) men.set(s, m); else gone.push([s, m, was[s]]);
@@ -72,6 +78,8 @@ export class Board {
   }
 
   flip(f) { if (f !== this.flipped) this.cursor = 63 - this.cursor; this.flipped = f; this.menEl.classList.remove("slide"); this.clear(); this.coords(); this.place(); this.marks(); this.draw(); }
+  /** [from, to] of a move waiting for its turn, or null */
+  setPremove(pair) { this.pre = pair; this.marks(); }
   setArrows(list) { this.arrows = list; this.draw(); }
   setBadge(s, mark, grade) {
     this.badgeEl.hidden = !mark;
@@ -85,7 +93,7 @@ export class Board {
   clear() { this.selected = -1; this.targets = []; this.dragging = null; this.promoEl.hidden = true; this.marks(); }
 
   xy(s) { const c = s & 7, r = s >> 3; return this.flipped ? [7 - c, 7 - r] : [c, r]; }
-  place() { for (const [s, m] of this.men) { const [x, y] = this.xy(s); m.style.transform = `translate(${x * 100}%, ${y * 100}%)`; m.classList.remove("held"); } }
+  place() { for (const [s, m] of this.men) { if (this.dragging?.moved && this.dragging.man === m) continue; const [x, y] = this.xy(s); m.style.transform = `translate(${x * 100}%, ${y * 100}%)`; m.classList.remove("held"); } }
 
   coords() {
     this.coordsEl.innerHTML = "";
@@ -111,6 +119,7 @@ export class Board {
       this.marksEl.append(d);
     };
     if (this.last) this.last.forEach((s) => add(s, "last"));
+    if (this.pre) this.pre.forEach((s) => add(s, "pre"));
     if (this.selected >= 0) add(this.selected, "sel");
     if (this.check >= 0) add(this.check, "check");
     for (const t of this.targets) add(t, this.board[t] !== "." || (/p/i.test(this.board[this.selected]) && (t & 7) !== (this.selected & 7)) ? "take" : "dot");
@@ -146,7 +155,6 @@ export class Board {
   }
 
   down(e) {
-    this.pointer = true;                                         // arrow keys then step through the moves, not the squares
     if (e.target.closest(".promo button")) return;
     const s = this.at(e);
     if (e.button === 2) { this.arrowFrom = s; this.clear(); return; }
@@ -226,6 +234,7 @@ export class Board {
 
   // ---- keyboard: arrows move a cursor, Enter picks up and puts down ----
 
+  /** Is the cursor in use? If not, the arrow keys step through the moves instead of the squares. */
   byKeyboard() { return document.activeElement === this.el && !this.pointer; }
 
   key(e) {

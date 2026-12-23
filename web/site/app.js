@@ -129,11 +129,15 @@ const say = (s) => { $("live").textContent = s; };
 // ---- playing -----------------------------------------------------------------
 
 const board = new Board($("board"), {
-  canPick: (s) => !$("panel").hidden && myTurn() && !reviewing && isMine(g.boards[G.shown][s]) && !!rules,
-  targets: (s) => [...new Set(g.legal.split(" ").filter((m) => m.startsWith(alg(s))).map((m) => sq(m.slice(2, 4))))],
-  promotes: (f, t) => g.legal.includes(alg(f) + alg(t) + "q"),
-  play: (f, t, p) => { const m = alg(f) + alg(t) + p; if (myTurn() && g.legal.split(" ").includes(m)) play(m); },
-  elsewhere: () => { if (G.mode !== "explore" && !G.result && !atEnd()) goTo(total()); },
+  canPick: (s) => !$("panel").hidden && !reviewing && !!rules && ((myTurn() && isMine(g.boards[G.shown][s])) || (canPremove() && ownPiece(s))),
+  targets: (s) => canPremove() ? premoveTargets(s) : [...new Set(g.legal.split(" ").filter((m) => m.startsWith(alg(s))).map((m) => sq(m.slice(2, 4))))],
+  promotes: (f, t) => myTurn() && g.legal.includes(alg(f) + alg(t) + "q"),
+  play: (f, t, p) => {
+    if (canPremove()) { setPremove([f, t]); say(`Premove ${alg(f)} ${alg(t)}`); return; }
+    const m = alg(f) + alg(t) + p; if (myTurn() && g.legal.split(" ").includes(m)) play(m);
+  },
+  elsewhere: () => {
+    if (premove) return setPremove(null); if (G.mode !== "explore" && !G.result && !atEnd()) goTo(total()); },
   say,
 });
 
@@ -146,6 +150,48 @@ function myTurn() {
   if (G.mode === "versus") return turn === G.me;
   if (G.mode === "online") return !!net?.ready && !net.elsewhere && turn === G.me && !net.pending;
   return true;
+}
+
+// ---- premoves: a move made during the other side's turn, played the moment it is ours ----
+
+let premove = null;                   // [from, to]
+
+function canPremove() {
+  if (G.result || !atEnd() || side(total()) === G.me) return false;
+  return G.mode === "versus" || (G.mode === "online" && !!net?.ready && !net.elsewhere && G.me !== "watch");
+}
+const ownPiece = (s) => { const p = g.boards[G.shown][s]; return p !== "." && (p < "a") === (G.me === "w"); };
+
+function setPremove(pair) {
+  premove = pair;
+  board.setPremove(pair);
+  render();
+}
+
+/** Everywhere this piece could possibly go, whatever the other side does next. */
+function premoveTargets(s) {
+  const b = g.boards[G.shown], kind = b[s].toLowerCase(), white = b[s] < "a", c = s & 7, r = s >> 3, out = [];
+  const add = (dc, dr, far = 1) => { for (let i = 1; i <= far; i++) { const x = c + dc * i, y = r + dr * i; if (x < 0 || x > 7 || y < 0 || y > 7) break; out.push(y * 8 + x); } };
+  const straight = [[1, 0], [-1, 0], [0, 1], [0, -1]], slant = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  if (kind === "p") { const d = white ? -1 : 1; add(0, d, r === (white ? 6 : 1) ? 2 : 1); add(1, d); add(-1, d); }
+  if (kind === "n") for (const [x, y] of [[1, 2], [2, 1]]) for (const [i, j] of slant) add(x * i, y * j);
+  if ("brq".includes(kind)) for (const [x, y] of [...(kind !== "b" ? straight : []), ...(kind !== "r" ? slant : [])]) add(x, y, 7);
+  if (kind === "k") {
+    for (const [x, y] of [...straight, ...slant]) add(x, y);
+    const home = white ? 60 : 4, rook = white ? "R" : "r";
+    if (s === home && b[home + 3] === rook) out.push(home + 2);
+    if (s === home && b[home - 4] === rook) out.push(home - 2);
+  }
+  return out;
+}
+
+/** Our turn has come: play the waiting move if it is possible now (a pawn becomes a queen). */
+function runPremove() {
+  if (!premove || !myTurn()) return;
+  const m = alg(premove[0]) + alg(premove[1]), legal = g.legal.split(" ");
+  setPremove(null);
+  const real = legal.includes(m) ? m : legal.includes(`${m}q`) ? `${m}q` : null;
+  if (real) play(real);
 }
 
 function play(move) {
@@ -172,12 +218,13 @@ function announce(capture) {
 function next() {
   if (G.mode === "online") return;                               // decided in onState, when the relay has the move
   if (g.result && atEnd() && !G.result && G.mode !== "explore") return finish(g.result, g.reason);
-  if (G.mode === "versus" && !G.result && atEnd() && side(total()) !== G.me) think();
+  if (G.mode === "versus" && !G.result && atEnd()) { if (side(total()) !== G.me) think(); else runPremove(); }
 }
 
 function finish(result, reason) {
   if (G.result) return;
   stopEngine();
+  setPremove(null);
   analysing = false;
   live = null;
   Object.assign(G, { result, reason });
@@ -214,6 +261,7 @@ async function think() {
 /** tc: time control as in G.tc */
 function newGame({ mode, level = 2, me = "w", tc = null }) {
   offered = null;
+  setPremove(null);
   stopEngine();
   leaveRoom();
   const bot = `JavaChess ${LEVELS[level]}`;
@@ -230,6 +278,7 @@ function newGame({ mode, level = 2, me = "w", tc = null }) {
 }
 
 function explore(at = G.shown) {
+  setPremove(null);
   stopEngine();
   if (G.mode === "online") leaveRoom();
   Object.assign(G, { mode: "explore", known: G.result || G.known, result: null, reason: "", clock: null, shown: at });
@@ -247,6 +296,7 @@ function takeBack() {
   stopEngine();
   Object.assign(G, { result: null, reason: "", known: null });
   review = null; analysing = false; live = null;
+  setPremove(null);
   G.moves.pop();
   if (G.mode === "versus" && side(total()) !== G.me) G.moves.pop();
   G.shown = total();
@@ -260,6 +310,7 @@ function goTo(ply) {
   if (ply === G.shown || reviewing) return;
   const step = Math.abs(ply - G.shown) === 1;
   if (engine.job?.cmd === "hint") engine.cancel();
+  if (premove) setPremove(null);
   G.shown = ply;
   show(step);
 }
@@ -355,7 +406,7 @@ function show(animate) {
   if (engine.job?.cmd === "analyse" || engine.job?.cmd === "hint") engine.cancel();
   refreshGame();
   const m = G.shown ? G.moves[G.shown - 1] : null;
-  board.show(g.boards[G.shown], { last: m && [sq(m.slice(0, 2)), sq(m.slice(2, 4))], check: g.checks[G.shown], animate });
+  board.show(g.boards[G.shown], { last: m && [sq(m.slice(0, 2)), sq(m.slice(2, 4))], check: g.checks[G.shown], animate, keep: G.mode === "versus" || G.mode === "online" });
   const j = review && G.shown ? review.moves[G.shown - 1] : null;
   board.setBadge(m ? sq(m.slice(2, 4)) : 0, j?.mark, j?.grade);
   board.setArrows(j?.mark && j.best ? [[j.from, j.to, "best"]] : []);
@@ -393,6 +444,7 @@ function render() {
     if (net.offer) d = net.offer === G.me ? "You offered a draw" : "Your friend offers a draw";
     if (net.down) d = "Connection lost, trying again...";
   } else h = side(total()) === "w" ? "White to move" : "Black to move";
+  if (premove) d = "Premove set. Tap an empty square to cancel it.";
   if (!rules) { h = "Loading..."; d = ""; }
   $("headline").textContent = h;
   if (!reviewing || !$("detail").textContent.endsWith("done")) $("detail").textContent = d;
@@ -566,6 +618,7 @@ function leaveRoom() {
 }
 
 function enterRoom(code) {
+  setPremove(null);
   stopEngine();
   room?.close();
   net = null;
@@ -606,6 +659,7 @@ function onState(s) {
   net = { ...s, pending, flagged: false, broken: !fresh && was.broken };
   if (net.broken) return render();
   if (fresh) {
+    setPremove(null);
     stopEngine(); Object.assign(G, { moves: [], shown: 0, result: null, reason: "", known: null }); review = null; analysing = false; live = null; listed = ""; }
   Object.assign(G, { clock: s.base ? { w: s.clock[0], b: s.clock[1] } : null, clockAt: performance.now() });
   if (!pending) {
@@ -632,6 +686,7 @@ function onState(s) {
     else if (s.result) finish(s.result, G.me !== "watch" && s.reason.endsWith("resigned") ? (s.reason.startsWith("White") === (G.me === "w") ? "You resigned" : "Your friend resigned") : s.reason);
   }
   render();
+  runPremove();
 }
 
 async function hostOnline(color, own, friend) {
