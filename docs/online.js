@@ -11,8 +11,8 @@ const store = {
 };
 
 /** Create a room. Returns its code. */
-export async function createRoom(color, base, inc) {
-  const r = await fetch(`${RELAY}/new`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color, base, inc }) });
+export async function createRoom(color, [base, inc], [base2, inc2]) {
+  const r = await fetch(`${RELAY}/new`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color, base, inc, base2, inc2 }) });
   if (!r.ok) throw new Error(`relay answered ${r.status}`);
   const { code, token } = await r.json();
   store.set(code, token);

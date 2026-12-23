@@ -152,6 +152,38 @@ if (part === "features") {
   await p.waitForTimeout(1500);
   const c = await text(p, "#bottom .clock"), d = await text(p, "#top .clock");
   check(c === "2:58" && d === "3:00", `clocks run for the side to move (${c}, ${d})`);
+
+  const custom = async (q, who, colour, own, them) => {
+    await q.locator("#newgame").click();
+    await q.locator(`[name=who][value="${who}"]`).check({ force: true });
+    if (colour) await q.locator(`[name=colour][value="${colour}"]`).check({ force: true });
+    await q.locator('[name=time][value="custom"]').check({ force: true });
+    await q.locator("#min1").fill(own[0]); await q.locator("#sec1").fill(own[1]);
+    await q.locator("#same").setChecked(!them);
+    if (them) { await q.locator("#min2").fill(them[0]); await q.locator("#sec2").fill(them[1]); }
+  };
+  const times = async (q) => [await text(q, "#bottom .clock"), await text(q, "#top .clock")].join(" / ");
+  await custom(p, "0", "b", ["7", "3"], ["1.5", "0"]);
+  await shot(p, "custom");
+  check((await text(p, "#who1")) === "You" && (await text(p, "#who2")) === "Computer", "custom time names both sides");
+  await p.locator("#start").click();
+  check((await times(p)) === "7:00 / 1:30", `you and the computer get different times (${await times(p)})`);
+  await plies(p, 1);
+  await moves(p, "e7e5"); await plies(p, 3); await p.waitForTimeout(250);
+  await p.reload();
+  await p.waitForFunction(() => document.body.dataset.ready === "yes");
+  check(/^6:5\d \/ 1:\d\d$/.test(await times(p)), `a refresh keeps both clocks (${await times(p)})`);
+  await moves(p, "b8c6");
+  check(/^7:0\d/.test(await times(p)), `your own seconds per move are added (${await times(p)})`);
+  await p.locator("#resign").click(); await p.locator("#again").click();
+  check((await times(p)) === "7:00 / 1:30" && (await text(p, ".coords i")) === "8", "a rematch swaps the colours but not the times");
+  await custom(p, "here", null, ["2", "0"]);
+  check((await text(p, "#who1")) === "Both players", "one time for both is the default");
+  await p.locator("#start").click();
+  check((await times(p)) === "2:00 / 2:00", "and gives both the same");
+  await custom(p, "here", null, ["-4", "x".length > 2 ? "" : "999"], ["", "5"]);
+  await p.locator("#start").click();
+  check((await times(p)) === "0:15.0 / 10:00", `odd entries become something sensible (${await times(p)})`);
 }
 
 if (part === "phone") {
@@ -159,6 +191,12 @@ if (part === "phone") {
   await shot(p, "phone-setup");
   const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   check(await fits(), "setup fits the width");
+  await p.setViewportSize({ width: 360, height: 780 });
+  await p.locator('[name=time][value="custom"]').check({ force: true });
+  await p.locator("#same").uncheck();
+  check(await fits() && (await p.evaluate(() => { const c = document.querySelector("#custom"); return c.scrollWidth <= c.clientWidth; })), "custom time fits a small phone");
+  await shot(p, "phone-custom");
+  await p.setViewportSize({ width: 390, height: 844 });
   await choose(p, "1", "w", "2");
   check(await fits(), "game fits the width");
   const tap = async (s) => p.touchscreen.tap(...(await at(p, s)));
@@ -325,7 +363,8 @@ if (part === "online") {
     check((await san(a)).length === 0, "no moves before the friend arrives");
     const b = await open({ width: 390, height: 844 }, link, { isMobile: true, hasTouch: true });
     await a.waitForFunction(() => document.querySelector("#headline").textContent === "Your move");
-    check((await text(b, "#headline")) === "Your friend's move" && (await text(b, "#bottom .name")) === "You", "the friend joins as Black on a phone");
+    const t1 = Date.now(), joined = await b.waitForFunction(() => document.querySelector("#headline").textContent === "Your friend's move", null, { timeout: 5000 }).then(() => true, () => false);
+    check(joined && (await text(b, "#bottom .name")) === "You", `the friend joins as Black on a phone (${joined ? Date.now() - t1 + " ms later" : await text(b, "#headline")})`);
     await drag(a, "e2", "e4");
     check(await plies(b, 1), "a move travels to the friend");
     await drag(a, "d2", "d4");
@@ -365,6 +404,16 @@ if (part === "online") {
     await a.locator("#resign").click();
     await b.waitForFunction(() => document.querySelector("#headline").textContent === "You won!", null, { timeout: 5000 }).catch(() => {});
     check((await text(b, "#detail")).startsWith("Your friend resigned"), "resigning is seen by the friend");
+    {
+      const h = await open(wide, addr);
+      await h.locator('[name=who][value="online"]').check({ force: true }); await h.locator('[name=colour][value="b"]').check({ force: true }); await h.locator('[name=time][value="custom"]').check({ force: true });
+      await h.locator("#min1").fill("3"); await h.locator("#sec1").fill("0"); await h.locator("#same").uncheck(); await h.locator("#min2").fill("12"); await h.locator("#sec2").fill("10");
+      check((await text(h, "#who2")) === "Friend", "custom time is offered for online games");
+      await h.locator("#start").click(); await h.locator("#invite").waitFor({ timeout: 8000 });
+      const g = await open(wide, await h.locator("#link").inputValue()), both = async (q) => [await text(q, "#bottom .clock"), await text(q, "#top .clock")].join(" / ");
+      await g.waitForFunction(() => document.querySelector("#headline").textContent === "Your move");
+      check((await both(h)) === "3:00 / 12:00" && (await both(g)) === "12:00 / 3:00", `both browsers show the different times (${await both(h)})`);
+    }
     const n = await open(wide, `${addr}#g=zzzzzzzz`);
     await n.waitForTimeout(800);
     check((await text(n, "#setupnote")).includes("no longer exists"), "a dead link says so");

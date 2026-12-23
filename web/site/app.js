@@ -14,7 +14,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(`javachess-${k}`)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(`javachess-${k}`, JSON.stringify(v)); } catch { /* private window */ } },
 };
-const prefs = Object.assign({ who: "2", colour: "w", time: "0", theme: 0, sound: true }, store.get("prefs", {}));
+const prefs = Object.assign({ who: "2", colour: "w", time: "0", custom: { own: [10, 5], other: [5, 0], same: true }, theme: 0, sound: true }, store.get("prefs", {}));
 const savePrefs = () => store.set("prefs", prefs);
 
 // ---- state -------------------------------------------------------------------
@@ -25,7 +25,9 @@ let net = null;                       // the relay's last word on an online game
 const G = {                           // the game on screen
   mode: "friends",                    // versus (engine), friends (one device), explore, online
   fen: "", moves: [], shown: 0, me: "w", level: 2, names: { w: "White", b: "Black" },
-  result: null, reason: "", known: null, base: 0, inc: 0, clock: null, clockAt: 0,
+  result: null, reason: "", known: null,
+  tc: null,                           // time control in seconds: { w: [base, increment], b: [base, increment] }, or null
+  clock: null, clockAt: 0,
 };
 let g = { boards: [START], san: [], names: [null], checks: [-1], legal: "", white: true, result: "", fen: "" };
 let offered = null;                   // the saved game of an earlier visit, until it is continued or replaced
@@ -152,7 +154,7 @@ function play(move) {
   stopEngine();
   if (G.mode !== "online") { settleClock(); if (G.result) return; }
   if (!same) { G.moves.length = G.shown; G.moves.push(move); review = null; G.known = null; }
-  if (G.clock && G.mode !== "online" && G.moves.length > 2) G.clock[us] += G.inc * 1000;
+  if (G.clock && G.mode !== "online" && G.moves.length > 2) G.clock[us] += G.tc[us][1] * 1000;
   G.shown++;
   if (G.mode === "online") { net.pending = { n: G.shown - 1, m: move }; room.send({ t: "move", ...net.pending }); }      // if this gets lost, onState sends it again
   show(true);
@@ -189,7 +191,7 @@ async function think() {
   thinking = true;
   render();
   const left = G.clock ? G.clock[other(G.me)] : 0;
-  const cap = left ? Math.max(30, Math.round(left / 25 + G.inc * 700)) : 0, t0 = performance.now();
+  const cap = left ? Math.max(30, Math.round(left / 25 + G.tc[other(G.me)][1] * 700)) : 0, t0 = performance.now();
   try {
     const m = await engine.ask("move", [G.fen, G.moves.join(" "), G.level, cap]);
     const rest = Math.min(350, cap || 350) - (performance.now() - t0);
@@ -209,14 +211,15 @@ async function think() {
   }
 }
 
-function newGame({ mode, level = 2, me = "w", base = 0, inc = 0 }) {
+/** tc: time control as in G.tc */
+function newGame({ mode, level = 2, me = "w", tc = null }) {
   offered = null;
   stopEngine();
   leaveRoom();
   const bot = `JavaChess ${LEVELS[level]}`;
   Object.assign(G, {
-    mode, level, me, fen: "", moves: [], shown: 0, result: null, reason: "", known: null, base, inc,
-    clock: base ? { w: base * 1000, b: base * 1000 } : null, clockAt: performance.now(),
+    mode, level, me, fen: "", moves: [], shown: 0, result: null, reason: "", known: null, tc,
+    clock: tc ? { w: tc.w[0] * 1000, b: tc.b[0] * 1000 } : null, clockAt: performance.now(),
     names: mode === "versus" ? { [me]: "You", [other(me)]: bot } : { w: "White", b: "Black" },
   });
   analysing = false; review = null; live = null;
@@ -604,7 +607,7 @@ function onState(s) {
   if (net.broken) return render();
   if (fresh) {
     stopEngine(); Object.assign(G, { moves: [], shown: 0, result: null, reason: "", known: null }); review = null; analysing = false; live = null; listed = ""; }
-  Object.assign(G, { base: s.base / 1000, inc: s.inc / 1000, clock: s.base ? { w: s.clock[0], b: s.clock[1] } : null, clockAt: performance.now() });
+  Object.assign(G, { clock: s.base ? { w: s.clock[0], b: s.clock[1] } : null, clockAt: performance.now() });
   if (!pending) {
     const grew = s.moves.length > G.moves.length, one = s.moves.length === G.moves.length + 1, follow = atEnd() || G.shown > s.moves.length;
     if (fresh || s.moves.join() !== G.moves.join()) {
@@ -631,10 +634,10 @@ function onState(s) {
   render();
 }
 
-async function hostOnline(color, base, inc) {
+async function hostOnline(color, own, friend) {
   $("setupnote").textContent = "Creating the game...";
   $("start").disabled = true;
-  try { enterRoom(await createRoom(color, base, inc)); }
+  try { enterRoom(await createRoom(color, own, friend)); }
   catch { $("setupnote").textContent = "Could not reach the server for online games. It may be waking up: try again in a minute."; }
   $("start").disabled = false;
 }
@@ -666,8 +669,8 @@ function toast(t) { $("detail").textContent = t; say(t); }
 
 function save() {
   if (G.mode === "online" || offered) return;
-  const { mode, fen, moves, me, level, names, result, reason, known, base, inc, clock } = G;
-  store.set("game", moves.length ? { mode, fen, moves, me, level, names, result, reason, known, base, inc, clock } : null);
+  const { mode, fen, moves, me, level, names, result, reason, known, tc, clock } = G;
+  store.set("game", moves.length ? { mode, fen, moves, me, level, names, result, reason, known, tc, clock } : null);
 }
 
 function restore() {
@@ -676,11 +679,13 @@ function restore() {
   if (!s || !Array.isArray(s.moves) || !s.moves.length) return false;
   try {
     if (!s.names?.w || !s.names?.b || !["versus", "friends", "explore"].includes(s.mode) || !(s.level in LEVELS) || (s.clock && !(s.clock.w >= 0 && s.clock.b >= 0))) throw new Error("damaged");
+    if (s.clock && !s.tc) s.tc = { w: [s.base || 0, s.inc || 0], b: [s.base || 0, s.inc || 0] };      // saved before times could differ
+    if (s.clock && !(s.tc.w[1] >= 0 && s.tc.b[1] >= 0)) throw new Error("damaged");
     Object.assign(G, s, { shown: s.moves.length, clockAt: performance.now() });
     refreshGame();
   } catch {                                                      // not usable: forget it and start clean
     store.set("game", null);
-    Object.assign(G, { mode: "friends", fen: "", moves: [], shown: 0, result: null, reason: "", known: null, clock: null, level: 2, me: "w", names: { w: "White", b: "Black" } });
+    Object.assign(G, { mode: "friends", fen: "", moves: [], shown: 0, result: null, reason: "", known: null, tc: null, clock: null, level: 2, me: "w", names: { w: "White", b: "Black" } });
     return false;
   }
   board.flip(G.mode === "versus" && G.me === "b");
@@ -709,21 +714,44 @@ const picked = (id) => document.querySelector(`[name=${id}]:checked`).value;
 
 choices("who", [...LEVELS.map((l, i) => [String(i), l]), ["here", "Friend, same device", RELAY ? "" : "wide"], ...(RELAY ? [["online", "Friend, online"]] : [])], prefs.who, 2);
 choices("colour", [["w", "White"], ["r", "Random"], ["b", "Black"]], prefs.colour, 3);
-choices("time", TIMES.map(([t], i) => [String(i), t]), prefs.time, 3);
-const setupChange = () => { const w = picked("who"); $("colour").hidden = w === "here"; $("start").textContent = w === "online" ? "Create a link" : "Start game"; };
+choices("time", [...TIMES.map(([t], i) => [String(i), t]), ["custom", "Custom"]], prefs.time, 3);
+
+// custom time: minutes and seconds per move, the same or different for the two sides
+const number = (id, lo, hi, or) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or; };
+const readCustom = () => ({ own: [number("min1", 0.25, 180, 10), Math.round(number("sec1", 0, 180, 0))], other: [number("min2", 0.25, 180, 10), Math.round(number("sec2", 0, 180, 0))], same: $("same").checked });
+const showCustom = ({ own, other: them, same }) => { [$("min1").value, $("sec1").value] = own; [$("min2").value, $("sec2").value] = them; $("same").checked = same; };
+try { showCustom(prefs.custom); } catch { showCustom({ own: [10, 5], other: [5, 0], same: true }); }
+
+/** The chosen time in seconds: [yours or White's, the other side's], or null for no clock. */
+function pickedTimes() {
+  if (prefs.time !== "custom") { const [, base, inc] = TIMES[+prefs.time] || TIMES[0]; return base ? [[base, inc], [base, inc]] : null; }
+  const c = prefs.custom, sec = ([m, s]) => [Math.round(m * 60), s];
+  return [sec(c.own), sec(c.same ? c.own : c.other)];
+}
+
+function setupChange() {
+  const w = picked("who"), split = !$("same").checked;
+  $("colour").hidden = w === "here";
+  $("start").textContent = w === "online" ? "Create a link" : "Start game";
+  $("custom").hidden = picked("time") !== "custom";
+  document.querySelector("#custom .side2").hidden = !split;
+  $("who1").textContent = !split ? "Both players" : w === "here" ? "White" : "You";
+  $("who2").textContent = w === "here" ? "Black" : w === "online" ? "Friend" : "Computer";
+}
 $("setup").addEventListener("change", setupChange);
 setupChange();
 
 $("setup").addEventListener("submit", (e) => {
   e.preventDefault();
   if (!rules || !mayLeave()) return;
-  Object.assign(prefs, { who: picked("who"), colour: picked("colour"), time: picked("time") });
+  Object.assign(prefs, { who: picked("who"), colour: picked("colour"), time: picked("time"), custom: readCustom() });
+  showCustom(prefs.custom);                                      // shows what an odd entry was turned into
   savePrefs();
-  const [, base, inc] = TIMES[+prefs.time];
-  if (prefs.who === "online") return hostOnline(prefs.colour, base, inc);
-  if (prefs.who === "here") return newGame({ mode: "friends", base, inc });
+  const [own, them] = pickedTimes() || [[0, 0], [0, 0]], timed = own[0] > 0;
+  if (prefs.who === "online") return hostOnline(prefs.colour, own, them);
+  if (prefs.who === "here") return newGame({ mode: "friends", tc: timed ? { w: own, b: them } : null });
   const me = prefs.colour === "r" ? (Math.random() < 0.5 ? "w" : "b") : prefs.colour;
-  newGame({ mode: "versus", level: +prefs.who, me, base, inc });
+  newGame({ mode: "versus", level: +prefs.who, me, tc: timed ? { [me]: own, [other(me)]: them } : null });
 });
 
 const flip = () => { board.flip(!board.flipped); show(false); };
@@ -761,7 +789,10 @@ click("yes", () => room?.send({ t: "draw" }));
 click("no", () => room?.send({ t: "nodraw" }));
 click("again", () => {
   if (G.mode === "online") room?.send({ t: "again" });
-  else newGame({ mode: G.mode, level: G.level, me: G.mode === "versus" ? other(G.me) : "w", base: G.base, inc: G.inc });
+  else {
+    const swap = G.mode === "versus", { tc } = G;                // the time stays with the player, not the colour
+    newGame({ mode: G.mode, level: G.level, me: swap ? other(G.me) : "w", tc: tc && swap ? { w: tc.b, b: tc.w } : tc });
+  }
 });
 click("copylink", async () => {
   if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ title: "Chess?", text: "Play chess with me:", url: $("link").value }); return; } catch { /* copy instead */ } }

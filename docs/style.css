@@ -101,6 +101,13 @@ fieldset input:checked + span { background: var(--accent); }
 fieldset input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 fieldset .wide { grid-column: 1 / -1; }
 @media (hover: hover) { fieldset input:not(:checked):hover + span { background: var(--hover); } }
+#start { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 0 0 6px var(--panel); flex: none; }        /* always in view when the form has to scroll */
+#custom { display: grid; gap: 8px; margin-top: -4px; padding: 12px; background: var(--bg); border-radius: 10px; }
+#custom div { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px 12px; } #custom div[hidden] { display: none; }
+#custom b { font-size: 14px; } #custom label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+#custom input[type=number] { width: 58px; min-height: 40px; font-size: 16px; text-align: center; color: var(--ink); background: var(--raised); border: 1px solid var(--hover); border-radius: 8px; margin-right: 3px; appearance: textfield; -moz-appearance: textfield; }
+#custom input::-webkit-inner-spin-button { display: none; }
+#custom .tick { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); cursor: pointer; } #custom .tick input { width: 20px; height: 20px; accent-color: var(--accent); }
 .pair { display: flex; gap: 6px; } .pair > * { flex: 1; min-width: 0; }
 .note { color: var(--muted); font-size: 13px; min-height: 0; } .note:empty { display: none; }
 .info { padding: 12px 14px 8px; display: grid; gap: 4px; }
@@ -144,7 +151,7 @@ textarea { width: 100%; background: var(--bg); border: 1px solid var(--hover); b
   #evalbar.flipped div { left: auto; right: 0; }
   #evalbar span { font-size: 10px; line-height: 14px; top: 0 !important; bottom: auto !important; mix-blend-mode: difference; color: #fff !important; }
   .side { width: 100%; max-width: 620px; }
-  #setup, #panel { position: static; }
+  #setup, #panel, #start { position: static; }
   .choosing .table { display: none; }                           /* first the form, then the board */
   .site { padding: 8px 12px; }
   .player { height: 46px; }

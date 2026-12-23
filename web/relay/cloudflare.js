@@ -58,7 +58,7 @@ export class Room extends DurableObject {
       conns: () => ctx.getWebSockets().map(wrap).filter((c) => c.role),
       save: async (g) => { await ctx.storage.put("game", g); await ctx.storage.setAlarm(this.room.due()); },
     });
-    ctx.blockConcurrencyWhile(async () => { this.room.g = await ctx.storage.get("game"); });
+    ctx.blockConcurrencyWhile(async () => { this.room.load(await ctx.storage.get("game")); });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));      // answered without waking the room
   }
 

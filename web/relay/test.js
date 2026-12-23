@@ -26,8 +26,8 @@ function player(code, token = "") {
   p.until = async (f) => { for (let i = 0; i < 100; i++) { if (f(p)) return true; await wait(20); } return false; };
   return p;
 }
-async function pair(base = 0) {
-  const { code, token } = await (await post(JSON.stringify({ color: "w", base, inc: 0 }), String(Math.random()))).json();
+async function pair(base = 0, more = {}) {
+  const { code, token } = await (await post(JSON.stringify({ color: "w", base, inc: 0, ...more }), String(Math.random()))).json();
   const w = player(code, token);
   await w.until((p) => p.state);
   const b = player(code);
@@ -38,6 +38,12 @@ async function pair(base = 0) {
 const move = async (p, q, n, m) => { p.send({ t: "move", n, m }); return q.until((x) => x.state.moves.length === n + 1); };
 
 try {
+  {
+    const { Room } = await import("./room.js"), saved = [];
+    const old = new Room({ conns: () => [], save: async (g) => { saved.push(g); } }, { seats: { w: "a", b: "b" }, base: 300000, inc: 2000, no: 1, moves: ["e2e4", "e7e5"], clock: [300000, 300000], turnAt: Date.now() - 1000, result: null, reason: "", offer: null, again: null });
+    await old.message({ role: "w", send() {}, close() {} }, '{"t":"move","n":2,"m":"g1f3"}');
+    check(old.g.moves.length === 3 && old.g.clock[0] > 300500 && old.g.clock[0] <= 301000, "games stored by the previous version carry on");
+  }
   await raw("GET // HTTP/1.1\r\nHost: x\r\n\r\n");
   await raw("GET //[ HTTP/1.1\r\nHost: x\r\nOrigin: http://localhost:1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: x\r\nSec-WebSocket-Version: 13\r\n\r\n");
   await raw("POST /new HTTP/1.1\r\nHost: x\r\nOrigin: http://localhost:1\r\nContent-Length: 500\r\n\r\n{");
@@ -86,6 +92,20 @@ try {
   await wait(80);
   check(!b.state.result, "nobody can claim time that has not run out");
 
+  {
+    const { code: c, w: x, b: y } = await pair(600, { inc: 5, base2: 60, inc2: 1 });
+    check(x.state.clock.join() === "600000,60000" && y.state.clock.join() === "600000,60000", "each side can have its own time");
+    await move(x, y, 0, "e2e4"); await move(y, x, 1, "e7e5"); await move(x, y, 2, "g1f3"); await move(y, x, 3, "b8c6");
+    check(x.state.clock[0] > 604000 && x.state.clock[0] <= 605000 && x.state.clock[1] > 60000 && x.state.clock[1] <= 61000, "and its own seconds per move");
+    x.send({ t: "again" }); y.send({ t: "again" });
+    await x.until((p) => p.closed);
+    const y2 = player(c, y.token), x2 = player(c, x.token);
+    await x2.until((p) => p.state?.no === 2 && p.state.online.w);
+    check(x2.role === "b" && x2.state.clock.join() === "60000,600000", "in a rematch the time stays with the player, not the colour");
+    y2.ws.terminate(); x2.ws.terminate();
+    const odd = await pair(600, { base2: 0 });
+    check(odd.w.state.clock.join() === "0,0", "a clock for one side only is not possible");
+  }
   for (let i = 0; i < 200; i++) w.send({ t: "move" });
   check(await b.until((p) => !p.state.online.w) && (await alive()), "a flood of messages gets the sender thrown out");
   let last = 0;
