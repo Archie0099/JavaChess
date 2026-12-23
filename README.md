@@ -66,4 +66,4 @@ The browser version is built with `node web/build.mjs` and tested in a real brow
 
 ## Credits
 
-Pieces by Colin M. L. Burnett, CC BY-SA 3.0. Piece-square values from PeSTO by Ronald Friederich. The browser build uses TeaVM, Apache License 2.0.
+Pieces by Colin M. L. Burnett, CC BY-SA 3.0. Opening names from the Lichess chess-openings list, CC0. Piece-square values from PeSTO by Ronald Friederich. The browser build uses TeaVM, Apache License 2.0.
