@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=6d6cb287c5";
-import { Board, alg, pieceImage, sq } from "./board.js?v=6d6cb287c5";
-import { RELAY, Room, createRoom } from "./online.js?v=6d6cb287c5";
+import { asset, loadChess, text } from "./loader.js?v=8af2f552cc";
+import { Board, alg, pieceImage, sq } from "./board.js?v=8af2f552cc";
+import { RELAY, Room, createRoom } from "./online.js?v=8af2f552cc";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];
@@ -56,7 +56,7 @@ const engine = {
     this.worker.onmessage = ({ data }) => {
       const j = this.job;
       if (data.dead) return this.broken();
-      if (data.ready) { if (!data.fast) $("setupnote").textContent = "This browser is a bit old, so the engine plays weaker here."; return; }
+      if (data.ready) { if (!data.fast) $("setupnote").textContent = "The fast engine could not be used here, so the levels play weaker."; return; }
       if (data.progress !== undefined) { j?.progress?.(data.progress); return; }
       if (!j || data.id !== j.id) return;                       // answer to a cancelled question
       this.job = null;

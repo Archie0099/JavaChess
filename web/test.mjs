@@ -270,6 +270,13 @@ if (part === "trouble") {
       check((await san(p)).length === 0, "the board waits until a game is started");
     }
     {
+      const p = await (await browser.newContext({ viewport: wide })).newPage();
+      refused.add("board.js");
+      await p.goto(base);
+      check(await is(p, "#setupnote", "did not load completely"), "a page that arrives incomplete says so");
+      refused.clear();
+    }
+    {
       const p = await open(wide);
       await choose(p, "5", "w", "0");
       await drag(p, "h2", "h4");

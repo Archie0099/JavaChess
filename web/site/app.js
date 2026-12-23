@@ -56,7 +56,7 @@ const engine = {
     this.worker.onmessage = ({ data }) => {
       const j = this.job;
       if (data.dead) return this.broken();
-      if (data.ready) { if (!data.fast) $("setupnote").textContent = "This browser is a bit old, so the engine plays weaker here."; return; }
+      if (data.ready) { if (!data.fast) $("setupnote").textContent = "The fast engine could not be used here, so the levels play weaker."; return; }
       if (data.progress !== undefined) { j?.progress?.(data.progress); return; }
       if (!j || data.id !== j.id) return;                       // answer to a cancelled question
       this.job = null;
