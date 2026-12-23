@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=8af2f552cc";
-import { Board, alg, pieceImage, sq } from "./board.js?v=8af2f552cc";
-import { RELAY, Room, createRoom } from "./online.js?v=8af2f552cc";
+import { asset, loadChess, text } from "./loader.js?v=d358c04d44";
+import { Board, alg, pieceImage, sq } from "./board.js?v=d358c04d44";
+import { RELAY, Room, createRoom } from "./online.js?v=d358c04d44";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];
@@ -28,6 +28,7 @@ const G = {                           // the game on screen
   result: null, reason: "", known: null, base: 0, inc: 0, clock: null, clockAt: 0,
 };
 let g = { boards: [START], san: [], names: [null], checks: [-1], legal: "", white: true, result: "", fen: "" };
+let offered = null;                   // the saved game of an earlier visit, until it is continued or replaced
 let thinking = false, analysing = false, reviewing = false, review = null, live = null, asking = null;
 
 const total = () => G.moves.length;
@@ -209,6 +210,7 @@ async function think() {
 }
 
 function newGame({ mode, level = 2, me = "w", base = 0, inc = 0 }) {
+  offered = null;
   stopEngine();
   leaveRoom();
   const bot = `JavaChess ${LEVELS[level]}`;
@@ -543,7 +545,10 @@ function panel(on) {
   document.body.classList.toggle("choosing", !on);
   $("panel").hidden = !on;
   $("menu").hidden = true;
-  $("back").hidden = !total() && G.mode !== "online";
+  $("newgame").hidden = !on;
+  const last = G.mode !== "online" && offered;
+  $("back").hidden = !last && !total() && G.mode !== "online";
+  $("back").textContent = !last ? "Back to the game" : last.result ? "Look at your last game" : "Continue your game";
   $("setupnote").textContent = "";
 }
 
@@ -643,6 +648,7 @@ function openText(t) {
   const r = JSON.parse(rules.open(t));
   if (r.error) return r.error;
   if (!mayLeave()) return "";
+  offered = null;
   leaveRoom();
   Object.assign(G, { fen: r.fen, moves: r.moves ? r.moves.split(" ") : [], shown: 0, names: { w: r.white, b: r.black }, result: null });
   review = null; live = null; G.known = null;
@@ -659,13 +665,14 @@ async function copy(t, what) {
 function toast(t) { $("detail").textContent = t; say(t); }
 
 function save() {
-  if (G.mode === "online") return;
+  if (G.mode === "online" || offered) return;
   const { mode, fen, moves, me, level, names, result, reason, known, base, inc, clock } = G;
   store.set("game", moves.length ? { mode, fen, moves, me, level, names, result, reason, known, base, inc, clock } : null);
 }
 
 function restore() {
   const s = store.get("game", null);
+  offered = null;
   if (!s || !Array.isArray(s.moves) || !s.moves.length) return false;
   try {
     if (!s.names?.w || !s.names?.b || !["versus", "friends", "explore"].includes(s.mode) || !(s.level in LEVELS) || (s.clock && !(s.clock.w >= 0 && s.clock.b >= 0))) throw new Error("damaged");
@@ -726,11 +733,17 @@ function resign() {
   else if (G.mode === "versus") finish(G.me === "w" ? "0-1" : "1-0", "You resigned");
 }
 function openDialog() { $("openerror").textContent = ""; $("pgntext").value = ""; $("menu").hidden = true; $("opendlg").showModal(); }
-const setup = () => { panel(false); };
+function setup() {
+  // a finished online game should not come back when the page is reloaded
+  if (G.mode === "online" && (G.result || G.me === "watch")) history.replaceState(null, "", location.pathname + location.search);
+  panel(false);
+  scrollTo(0, 0);
+}
 
 const click = (id, f) => $(id).addEventListener("click", f);
-click("free", () => { if (!rules || !mayLeave()) return; leaveRoom(); Object.assign(G, { fen: "", moves: [], shown: 0, result: null, known: null, names: { w: "White", b: "Black" } }); review = null; board.flip(false); explore(0); });
-click("back", () => panel(true));
+click("free", () => { if (!rules || !mayLeave()) return; offered = null; leaveRoom(); Object.assign(G, { fen: "", moves: [], shown: 0, result: null, known: null, names: { w: "White", b: "Black" } }); review = null; board.flip(false); explore(0); });
+click("back", () => { if (!offered || G.mode === "online") panel(true); else if (!restore()) { refreshGame(); panel(false); } });
+click("newgame", () => setup());
 click("openfile", openDialog);
 click("first", () => goTo(0));
 click("prev", () => goTo(G.shown - 1));
@@ -828,7 +841,13 @@ Promise.all([loadChess(), text("names.txt")]).then(([{ chess }, names]) => {
   rules.setup(names, "", 0);
   $("start").disabled = false;
   const code = location.hash.match(/^#g=([a-z2-9]{8})$/);
+  // a refresh carries on where it was; a new visit starts with a choice
+  const refresh = document.wasDiscarded || performance.getEntriesByType("navigation")[0]?.type === "reload";
   if (code && RELAY) enterRoom(code[1]);
-  else if (!restore()) refreshGame();
+  else if (!refresh || !restore()) {
+    refreshGame();
+    const s = store.get("game", null);
+    if (Array.isArray(s?.moves) && s.moves.length) { offered = s; panel(false); }
+  }
   document.body.dataset.ready = "yes";
 }, (e) => { console.error(e); $("setupnote").textContent = "The game could not be loaded. Check your connection and reload."; });

@@ -1,7 +1,7 @@
 // Loads the chess code (rules + engine, compiled from Java). WebAssembly when
 // the browser can run it; otherwise the same code as plain JavaScript, which
 // works everywhere but thinks about 30 times slower.
-const V = "8af2f552cc";
+const V = "d358c04d44";
 export const asset = (name) => new URL(`${name}?v=${V}`, import.meta.url).href;
 
 export async function loadChess() {

@@ -174,6 +174,24 @@ if (part === "phone") {
   await p.waitForFunction(() => /Accuracy/.test(document.querySelector("#headline").textContent), null, { timeout: 40000 });
   await shot(p, "phone-review");
   check(await fits(), "review fits the width");
+  // closing the page and opening the link again must not trap you in the old game
+  const visit = async (from, url = base) => { const q = await from.context().newPage(); await from.close(); await q.goto(url); await q.waitForFunction(() => document.body.dataset.ready === "yes"); return q; };
+  let v = await open({ width: 390, height: 844 }, base, { isMobile: true, hasTouch: true });
+  await choose(v, "1", "w", "0");
+  await drag(v, "e2", "e4"); await plies(v, 2);
+  v = await visit(v);
+  check(await v.locator("#setup").isVisible(), "opening the link again shows the New game screen, not the old game");
+  await shot(v, "phone-return");
+  v = await visit(v);
+  const go = v.getByRole("button", { name: "Continue your game" });
+  check(await go.isVisible(), "the unfinished game is offered, even after leaving that screen once more");
+  await go.click({ timeout: 3000 }).catch(() => {});
+  check((await san(v)).length === 2, "and can be continued");
+  await v.locator("header").getByRole("button", { name: "New game" }).click({ timeout: 3000 }).catch(() => {});
+  check(await v.locator("#setup").isVisible(), "New game is one tap away during a game");
+  await choose(v, "here", undefined, "0");
+  check((await san(v)).length === 0 && (await text(v, "#headline")) === "White to move", "and starts a fresh one");
+  await v.close();
   await p.setViewportSize({ width: 844, height: 390 });
   await shot(p, "phone-sideways");
   check(await fits(), "sideways fits the width");

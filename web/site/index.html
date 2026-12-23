@@ -15,7 +15,7 @@
 <body class="choosing">
 <header class="site">
   <h1><img src="icon.svg" width="28" height="28" alt="">JavaChess</h1>
-  <a href="https://github.com/Archie0099/JavaChess">Source</a>
+  <nav><button type="button" id="newgame" hidden>New game</button><a href="https://github.com/Archie0099/JavaChess">Source</a></nav>
 </header>
 
 <main>
@@ -31,6 +31,7 @@
   <aside class="side">
     <form id="setup" aria-label="New game">
       <h2>New game</h2>
+      <button type="button" id="back" hidden>Back to the game</button>
       <fieldset id="who"><legend>Opponent</legend></fieldset>
       <fieldset id="colour"><legend>You play</legend></fieldset>
       <fieldset id="time"><legend>Time (minutes + seconds per move)</legend></fieldset>
@@ -39,7 +40,6 @@
         <button type="button" id="free">Analysis board</button>
         <button type="button" id="openfile">Open a game</button>
       </div>
-      <button type="button" id="back" hidden>Back to the game</button>
       <p class="note" id="setupnote" role="status"></p>
     </form>
 

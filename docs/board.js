@@ -1,6 +1,6 @@
 // The board: shows a position and turns mouse, touch and keyboard into moves.
 // It knows no rules; it asks its host. Squares are numbered a8 = 0 ... h1 = 63.
-import { PIECES } from "./pieces.js?v=8af2f552cc";
+import { PIECES } from "./pieces.js?v=d358c04d44";
 
 const NAMES = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
 export const alg = (s) => "abcdefgh"[s & 7] + (8 - (s >> 3));
