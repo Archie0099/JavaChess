@@ -444,19 +444,20 @@ final class GameScreen extends JPanel implements BoardView.Host {
         refresh();
     }
 
+    /** Lost on time: taking a move back would only lose again at once. */
+    private boolean flagged() { return clock[0] == 0 || clock[1] == 0; }
+
     private void takeBack() {
         if (reviewing || mode == Mode.EXPLORE || game.ply() == 0) return;
         if (mode == Mode.VERSUS && !humanWhite && game.ply() <= 1) return;       // only the engine has moved
+        settleClock();                                          // the time already used stays used
+        if (flagged()) return;
         cancelJob();
         result = null; reason = ""; review = null; analysing = false;
         game.undo();
         if (mode == Mode.VERSUS && (game.getCurrentPlayer() == PieceColor.WHITE) != humanWhite) game.undo();
         game.dropUndone();
-        clockAt = System.nanoTime();
-        if (clock[0] >= 0) {                                    // a fallen flag would end the game again at once
-            for (int c = 0; c < 2; c++) clock[c] = Math.max(clock[c], 10_000);
-            ticker.start();
-        }
+        if (clock[0] >= 0) ticker.start();
         show(game.ply(), true);
         nextTurn();
     }
@@ -704,7 +705,7 @@ final class GameScreen extends JPanel implements BoardView.Host {
         resign.setVisible(versus && !over);
         analyse.setVisible(!versus || over);
         analyse.setOn(analysing);
-        takeBack.setEnabled(game.ply() > (versus && !humanWhite ? 1 : 0) && !reviewing);
+        takeBack.setEnabled(game.ply() > (versus && !humanWhite ? 1 : 0) && !reviewing && !flagged());
         hint.setEnabled(!thinking);
         graph.setVisible(review != null);
         graph.set(review, shown);

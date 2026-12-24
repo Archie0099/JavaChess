@@ -1,5 +1,5 @@
 // Background worker: runs the engine, so the page never freezes while it thinks.
-import { loadChess, text } from "./loader.js?v=a248c454e7";
+import { loadChess, text } from "./loader.js?v=8da92527ac";
 
 const ready = (async () => {
   const [{ chess, fast }, names, book] = await Promise.all([loadChess(), text("names.txt"), text("book.txt")]);

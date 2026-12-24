@@ -210,7 +210,31 @@ if (part === "features") {
   check((await times(p)) === "2:15 / 2:15", "and gives both the same, minutes and seconds");
   await custom(p, "here", null, ["-4", "", "999"], ["999", "75", "5"]);
   await p.locator("#start").click();
-  check((await times(p)) === "0:05.0 / 3:00:00", `odd entries become something sensible (${await times(p)})`);
+  check((await times(p)) === "0:01.0 / 3:00:00", `odd entries become something sensible (${await times(p)})`);
+
+  // short games against the computer: the time asked for is the time given, and nothing ever puts time back on a clock
+  const secs = (t) => t.split(":").reduce((a, b) => a * 60 + +b, 0), low = async (q) => [secs(await text(q, "#bottom .clock")), secs(await text(q, "#top .clock"))];
+  await custom(p, "0", "w", ["0", "3", "0"]);
+  await p.locator("#start").click();
+  check((await times(p)) === "0:03.0 / 0:03.0", `a 3 second game starts with 3 seconds (${await times(p)})`);
+  await p.evaluate(() => {
+    window.rises = []; const last = {};
+    window.watch = setInterval(() => { for (const e of document.querySelectorAll(".clock")) { const v = e.textContent.split(":").reduce((a, b) => a * 60 + +b, 0), c = e.dataset.c; if (v > last[c]) window.rises.push(c + " " + last[c] + " -> " + v); last[c] = v; } }, 20);
+  });
+  await moves(p, "e2e4"); await plies(p, 2); await moves(p, "d2d4"); await plies(p, 4); await p.waitForTimeout(700);
+  const before = await low(p);
+  await p.locator("#takeback").click();
+  const after = await low(p);
+  check((await san(p)).length === 2 && after[0] <= before[0] && after[1] <= before[1] && after[0] > before[0] - 1, `take back leaves the clocks alone (${before.join(" / ")}, then ${after.join(" / ")})`);
+  await p.waitForFunction(() => /lost|won|Draw/.test(document.querySelector("#headline").textContent), null, { timeout: 15000 });
+  check((await text(p, "#headline")) === "You lost" && (await text(p, "#detail")) === "On time", "a short game ends when the time is up");
+  const rises = await p.evaluate(() => { clearInterval(window.watch); return window.rises; });
+  check(rises.length === 0, `no clock went up during the game ${rises.slice(0, 4).join(", ")}`);
+  const n = (await san(p)).length;
+  await p.keyboard.press("Control+z");
+  check(await p.locator("#takeback").isDisabled() && (await san(p)).length === n && (await text(p, "#headline")) === "You lost", "a game lost on time cannot be taken back");
+  if (await p.locator("#again").isVisible()) await p.locator("#again").click();
+  check((await times(p)) === "0:03.0 / 0:03.0", `a rematch gives the 3 seconds again (${await times(p)})`);
 }
 
 if (part === "phone") {

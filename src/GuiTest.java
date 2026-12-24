@@ -227,6 +227,15 @@ public class GuiTest {
         moves("d2d4");
         waitFor(() -> s.game.ply() == 4, 10_000);
         check(ui(() -> s.clock[0]) > 59_000 && ui(() -> s.clock[0]) <= 62_000 && ui(() -> s.result) == null, "clock counts down and adds the increment");
+        run(() -> { s.start(null, true, 3_000, 0); });
+        moves("e2e4", "e7e5", "d2d4");
+        Thread.sleep(400);
+        long[] before = ui(() -> s.clock.clone());
+        press("Take back");
+        long[] after = ui(() -> s.clock.clone());
+        check(ui(() -> s.game.ply()) == 2 && after[0] <= before[0] && after[1] <= before[1] && after[1] > before[1] - 1_000,
+                "take back leaves the clocks alone: " + before[0] + " / " + before[1] + " ms, then " + after[0] + " / " + after[1]);
+        check(waitFor(() -> s.result != null, 5_000) && !ui(() -> find(s, "Take back").isEnabled()), "a game lost on time cannot be taken back");
         run(() -> { s.setSize(780, 600); layout(s); });
         picture("8-small");
 

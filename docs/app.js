@@ -1,8 +1,8 @@
 // The game screen. All chess knowledge comes from the compiled Java code: `rules`
 // (instant, on this page) and `engine` (thinking, in a background worker).
-import { asset, loadChess, text } from "./loader.js?v=a248c454e7";
-import { Board, alg, pieceImage, sq } from "./board.js?v=a248c454e7";
-import { RELAY, Room, createRoom } from "./online.js?v=a248c454e7";
+import { asset, loadChess, text } from "./loader.js?v=8da92527ac";
+import { Board, alg, pieceImage, sq } from "./board.js?v=8da92527ac";
+import { RELAY, Room, createRoom } from "./online.js?v=8da92527ac";
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ["Beginner", "Casual", "Club player", "Expert", "Master", "Maximum"];
@@ -293,9 +293,14 @@ function explore(at = G.shown) {
 /** Leaving an unfinished online game needs a clear yes. */
 const mayLeave = () => G.mode !== "online" || !room || !!G.result || !net?.ready || G.me === "watch" || confirm("Leave your online game? Your friend will be left waiting.");
 
+/** Lost on time: taking a move back would only lose again at once. */
+const flagged = () => !!G.clock && Math.min(G.clock.w, G.clock.b) <= 0;
+
 function takeBack() {
   if (G.mode === "explore" || G.mode === "online" || reviewing || !total()) return;
   if (G.mode === "versus" && G.me === "b" && total() <= 1) return;     // only the engine has moved
+  settleClock();                                                      // the time already used stays used
+  if (flagged()) return;
   stopEngine();
   Object.assign(G, { result: null, reason: "", known: null });
   review = null; analysing = false; live = null;
@@ -303,7 +308,6 @@ function takeBack() {
   G.moves.pop();
   if (G.mode === "versus" && side(total()) !== G.me) G.moves.pop();
   G.shown = total();
-  if (G.clock) { for (const c of "wb") G.clock[c] = Math.max(G.clock[c], 10000); G.clockAt = performance.now(); }
   show(true);
   next();
 }
@@ -467,7 +471,7 @@ function render() {
   vis("resign", (versus || seated) && !over);
   vis("graph", !!review);
   vis("lines", analysing);
-  $("takeback").disabled = reviewing || total() <= (versus && G.me === "b" ? 1 : 0);
+  $("takeback").disabled = reviewing || flagged() || total() <= (versus && G.me === "b" ? 1 : 0);
   $("hint").disabled = thinking;
   $("draw").disabled = net?.offer === G.me || !!net?.down;
   $("resign").disabled = $("again").disabled = online && !!net?.down;
@@ -781,7 +785,7 @@ choices("colour", [["w", "White"], ["r", "Random"], ["b", "Black"]], prefs.colou
 choices("time", [...TIMES.map(([t], i) => [String(i), t]), ["custom", "Custom"]], prefs.time, 3);
 
 // custom time: starting minutes and seconds, plus seconds per move; the same or different for the two sides
-const MIN_START = 5, MAX_START = 3 * 3600;
+const MIN_START = 1, MAX_START = 3 * 3600;
 const number = (id) => { const v = parseFloat(String($(id).value).replace(",", ".")); return Number.isFinite(v) && v > 0 ? v : 0; };
 
 /** [starting seconds, seconds per move]; anything out of range goes to the nearest possible time */
